@@ -193,10 +193,10 @@ export function buildComparisonScene(
   const rawTW = Math.max(1e-6, rawTBounds[1][0] - rawTBounds[0][0]);
   const rawTH = Math.max(1e-6, rawTBounds[1][1] - rawTBounds[0][1]);
 
-  // Target slot (left): x [56 .. 508] (w 452), y [560 .. 1700] (h 1140)
-  // Source slot (right): x [544 .. 1024] (w 480), y [560 .. 1700] (h 1140)
-  const targetSlot = { x: 56, y: 560, w: 452, h: 1120 };
-  const sourceSlot = { x: 544, y: 560, w: 480, h: 1120 };
+  // Target slot (left): x [56 .. 508] (w 452), y [550 .. 1550] (h 1000)
+  // Source slot (right): x [544 .. 1024] (w 480), y [550 .. 1550] (h 1000)
+  const targetSlot = { x: 56, y: 550, w: 452, h: 1000 };
+  const sourceSlot = { x: 544, y: 550, w: 480, h: 1000 };
 
   // Shared equal-area scale so BOTH countries are rendered at exact REAL SIZE relative to each other
   const sharedScale = Math.min(

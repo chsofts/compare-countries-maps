@@ -15,6 +15,8 @@ import {
   Check,
   Film,
   X,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import {
   COUNTRIES,
@@ -46,6 +48,8 @@ interface SavedProject {
   durationSec: number;
   glowIntensity: number;
   includeEndCard: boolean;
+  showAreaTicker?: boolean;
+  showFactTicker?: boolean;
   musicMood: MusicMood;
   savedAt: string;
 }
@@ -62,9 +66,11 @@ export default function MapFitStudio() {
   const [creatorHandle, setCreatorHandle] = useState<string>('@geopourstudio');
   const [themeId, setThemeId] = useState<string>(VIDEO_THEMES[0].id);
   const [fillStyle, setFillStyle] = useState<'bands' | 'solid'>('bands');
-  const [durationSec, setDurationSec] = useState<number>(24);
+  const [durationSec, setDurationSec] = useState<number>(25);
   const [glowIntensity, setGlowIntensity] = useState<number>(1.0);
   const [includeEndCard, setIncludeEndCard] = useState<boolean>(true);
+  const [showAreaTicker, setShowAreaTicker] = useState<boolean>(true);
+  const [showFactTicker, setShowFactTicker] = useState<boolean>(true);
 
   // Audio state
   const [musicMood, setMusicMood] = useState<MusicMood>('synth-pulse');
@@ -74,9 +80,10 @@ export default function MapFitStudio() {
   const [customAudioName, setCustomAudioName] = useState<string>('');
   const [renderedAudio, setRenderedAudio] = useState<AudioBuffer | null>(null);
 
-  // Playback state
+  // Playback & fullscreen state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   // Saved projects
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([]);
@@ -100,6 +107,7 @@ export default function MapFitStudio() {
   const gainNodeRef = useRef<GainNode | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const audioUploadRef = useRef<HTMLInputElement>(null);
+  const playerWrapperRef = useRef<HTMLDivElement>(null);
 
   const sourceRecord = useMemo(
     () => getCountryById(sourceId) ?? COUNTRIES[0],
@@ -122,8 +130,19 @@ export default function MapFitStudio() {
       fillStyle,
       glowIntensity,
       includeEndCard,
+      showAreaTicker,
+      showFactTicker,
     }),
-    [customTitle, creatorHandle, activeTheme, fillStyle, glowIntensity, includeEndCard]
+    [
+      customTitle,
+      creatorHandle,
+      activeTheme,
+      fillStyle,
+      glowIntensity,
+      includeEndCard,
+      showAreaTicker,
+      showFactTicker,
+    ]
   );
 
   // Build spatial scene synchronously from bundled Natural Earth geometry
@@ -295,6 +314,47 @@ export default function MapFitStudio() {
     setIsPlaying(true);
   };
 
+  const toggleFullscreen = useCallback(async () => {
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      try {
+        if (playerWrapperRef.current?.requestFullscreen && !document.fullscreenElement) {
+          await playerWrapperRef.current.requestFullscreen();
+        }
+      } catch {
+        // Iframe may block native fullscreen API; theater overlay remains active
+      }
+    } else {
+      setIsFullscreen(false);
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen) {
+        setIsFullscreen(false);
+      }
+    };
+    const onFsChange = () => {
+      if (!document.fullscreenElement && isFullscreen) {
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
+  }, [isFullscreen]);
+
   const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -324,6 +384,8 @@ export default function MapFitStudio() {
       durationSec,
       glowIntensity,
       includeEndCard,
+      showAreaTicker,
+      showFactTicker,
       musicMood,
       savedAt: new Date().toLocaleDateString(),
     };
@@ -349,6 +411,8 @@ export default function MapFitStudio() {
     setDurationSec(proj.durationSec);
     setGlowIntensity(proj.glowIntensity);
     setIncludeEndCard(proj.includeEndCard);
+    setShowAreaTicker(proj.showAreaTicker ?? true);
+    setShowFactTicker(proj.showFactTicker ?? true);
     setMusicMood(proj.musicMood);
     setCurrentTime(0);
     setActiveTab('studio');
@@ -482,12 +546,11 @@ export default function MapFitStudio() {
         <div className="shrink-0">
           <button
             type="button"
-            onClick={handleExportVideo}
-            disabled={isExporting}
-            className="px-4 py-2 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+            onClick={handleSaveProject}
+            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold text-xs rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
           >
-            <Film className="w-4 h-4" />
-            Export 1080×1920 MP4
+            {justSavedNotice ? <Check className="w-4 h-4 text-cyan-300" /> : <BookmarkPlus className="w-4 h-4 text-cyan-300" />}
+            {justSavedNotice ? 'Project Saved' : 'Save Project'}
           </button>
         </div>
       </header>
@@ -774,29 +837,29 @@ export default function MapFitStudio() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">
-                    Video Length
+                  <label htmlFor="video-length-select" className="block text-xs font-medium text-slate-400 mb-1">
+                    Video Length (5s – 60s)
                   </label>
-                  <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B101C] border border-slate-800 rounded-lg">
-                    {[18, 24, 30].map((sec) => (
-                      <button
-                        key={sec}
-                        type="button"
-                        onClick={() => {
-                          setDurationSec(sec);
-                          setCurrentTime(0);
-                          setIsPlaying(false);
-                        }}
-                        className={`py-1.5 text-xs font-mono-tabular font-medium rounded ${
-                          durationSec === sec
-                            ? 'bg-slate-800 text-slate-100'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {sec}s
-                      </button>
+                  <select
+                    id="video-length-select"
+                    value={durationSec}
+                    onChange={(e) => {
+                      const nextSec = Number(e.target.value);
+                      setDurationSec(nextSec);
+                      setCurrentTime(0);
+                      setIsPlaying(false);
+                    }}
+                    className="w-full px-3 py-2 bg-[#0B101C] border border-slate-700/80 hover:border-slate-500 rounded-lg text-xs font-mono-tabular font-semibold text-slate-100 focus:outline-none focus:border-cyan-400"
+                  >
+                    {[5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60].map((sec) => (
+                      <option key={sec} value={sec}>
+                        {sec} seconds
+                      </option>
                     ))}
-                  </div>
+                    {![5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60].includes(durationSec) && (
+                      <option value={durationSec}>{durationSec} seconds</option>
+                    )}
+                  </select>
                 </div>
               </div>
 
@@ -826,6 +889,34 @@ export default function MapFitStudio() {
                   className="w-4 h-4 accent-cyan-400 rounded"
                 />
               </label>
+
+              <div className="pt-2 border-t border-slate-800/60 space-y-2">
+                <div className="text-xs font-medium text-slate-400">
+                  Lower-Third Motion Ticker (Starts at 5s)
+                </div>
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="text-xs text-slate-300">
+                    Area Cards (1st then 2nd total area)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={showAreaTicker}
+                    onChange={(e) => setShowAreaTicker(e.target.checked)}
+                    className="w-4 h-4 accent-cyan-400 rounded"
+                  />
+                </label>
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="text-xs text-slate-300">
+                    Fact Cards (1st then 2nd country fact)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={showFactTicker}
+                    onChange={(e) => setShowFactTicker(e.target.checked)}
+                    className="w-4 h-4 accent-cyan-400 rounded"
+                  />
+                </label>
+              </div>
             </div>
 
             {/* Music & Audio */}
@@ -902,15 +993,37 @@ export default function MapFitStudio() {
 
           {/* Right Stage: 9:16 Live Canvas Preview + Verified Fact Sheet */}
           <section className="lg:col-span-7 flex flex-col gap-5">
-            <div className="bg-[#0F1624] border border-slate-800 rounded-xl p-5 flex flex-col items-center">
+            <div
+              ref={playerWrapperRef}
+              className={
+                isFullscreen
+                  ? 'fixed inset-0 z-50 bg-[#050810] p-4 sm:p-6 flex flex-col items-center justify-center'
+                  : 'bg-[#0F1624] border border-slate-800 rounded-xl p-5 flex flex-col items-center'
+              }
+            >
               {/* 9:16 Stage Frame */}
-              <div className="w-full max-w-[360px] aspect-[9/16] rounded-xl overflow-hidden border border-slate-700/80 shadow-2xl bg-[#060A15]">
+              <div
+                className={
+                  isFullscreen
+                    ? 'relative h-[74vh] max-w-[92vw] aspect-[9/16] rounded-xl overflow-hidden border border-slate-700/80 shadow-2xl bg-[#060A15]'
+                    : 'relative w-full max-w-[360px] aspect-[9/16] rounded-xl overflow-hidden border border-slate-700/80 shadow-2xl bg-[#060A15]'
+                }
+              >
                 <canvas
                   ref={canvasRef}
                   width={CANVAS_W}
                   height={CANVAS_H}
                   className="w-full h-full block"
                 />
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
+                  title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen preview'}
+                  className="absolute top-3 right-3 p-2 bg-black/65 hover:bg-black/85 border border-white/15 rounded-lg text-slate-100 transition-colors"
+                >
+                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                </button>
               </div>
 
               {/* Playback Transport */}
@@ -940,6 +1053,14 @@ export default function MapFitStudio() {
                       title={isMuted ? 'Unmute audio' : 'Mute audio'}
                     >
                       {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleFullscreen}
+                      className="p-2 bg-[#0B101C] border border-slate-700 hover:border-slate-500 rounded-lg text-slate-300"
+                      title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
+                    >
+                      {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                     </button>
                   </div>
 
@@ -971,6 +1092,22 @@ export default function MapFitStudio() {
                       {m.label} · {m.time.toFixed(1)}s
                     </button>
                   ))}
+                </div>
+
+                {/* Primary Export CTA placed cleanly below the player */}
+                <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                  <span className="text-xs text-slate-400">
+                    1080×1920 vertical · 30fps · {durationSec}s
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleExportVideo}
+                    disabled={isExporting}
+                    className="px-4 py-2.5 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+                  >
+                    <Film className="w-4 h-4" />
+                    Export 1080×1920 MP4
+                  </button>
                 </div>
               </div>
             </div>

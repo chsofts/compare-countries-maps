@@ -8,6 +8,8 @@ export interface RenderConfig {
   fillStyle: 'bands' | 'solid';
   glowIntensity: number; // 0.4 to 1.6
   includeEndCard: boolean;
+  showAreaTicker: boolean;
+  showFactTicker: boolean;
 }
 
 function easeInOutCubic(x: number): number {
@@ -526,6 +528,20 @@ export function renderFrame(
     }
   }
 
+  // Show Target's own flag for the first 0.50s, then fade smoothly into empty outline before pour
+  const ownFlagHoldEnd = Math.min(0.5, timeline.hookEnd * 0.55);
+  const ownFlagFadeEnd = Math.min(timeline.hookEnd * 0.92, ownFlagHoldEnd + 0.42);
+  if (t < ownFlagFadeEnd) {
+    const flagAlpha =
+      t <= ownFlagHoldEnd
+        ? 1
+        : Math.max(0, 1 - (t - ownFlagHoldEnd) / Math.max(0.05, ownFlagFadeEnd - ownFlagHoldEnd));
+    ctx.save();
+    ctx.globalAlpha = flagAlpha;
+    drawFullFlagInBounds(ctx, scene.target.record.flag, scene.target.bounds);
+    ctx.restore();
+  }
+
   // Bottom-up Flag Fill inside Target
   const targetFillFraction = (currentPct / 100);
   const filledCount = Math.floor(
@@ -690,7 +706,178 @@ export function renderFrame(
     ctx.restore();
   }
 
-  // 7. Subtle Creator Handle Watermark on canvas
+  // 7. Sequential Motion-Graphics Ticker Cards (Area & Facts) below maps after 5s
+  if (config.showAreaTicker || config.showFactTicker) {
+    interface TickerCardItem {
+      kicker: string;
+      headline: string;
+      subtext: string;
+      accent: string;
+      flagBands: string[];
+      kind: 'area' | 'fact';
+      numericTarget?: number;
+    }
+
+    const cards: TickerCardItem[] = [];
+    const srcColor =
+      scene.source.record.flag.bands.find((c) => c.toUpperCase() !== '#FFFFFF') ||
+      theme.accentColor;
+
+    if (config.showAreaTicker) {
+      cards.push({
+        kicker: `${scene.source.record.name.toUpperCase()} · TOTAL AREA`,
+        headline: `${scene.source.record.totalAreaKm2.toLocaleString('en-US')} km²`,
+        subtext: `1st Country · ${scene.source.record.continent}`,
+        accent: srcColor,
+        flagBands: scene.source.record.flag.bands,
+        kind: 'area',
+        numericTarget: scene.source.record.totalAreaKm2,
+      });
+      cards.push({
+        kicker: `${scene.target.record.name.toUpperCase()} · TOTAL AREA`,
+        headline: `${scene.target.record.totalAreaKm2.toLocaleString('en-US')} km²`,
+        subtext: `2nd Country · ${scene.target.record.continent}`,
+        accent: theme.targetGlowColor,
+        flagBands: scene.target.record.flag.bands,
+        kind: 'area',
+        numericTarget: scene.target.record.totalAreaKm2,
+      });
+    }
+
+    if (config.showFactTicker) {
+      cards.push({
+        kicker: `${scene.source.record.name.toUpperCase()} · FACT`,
+        headline: scene.source.record.fact,
+        subtext: `1st Country · ${scene.source.record.continent} · ${scene.source.record.totalAreaKm2.toLocaleString('en-US')} km²`,
+        accent: srcColor,
+        flagBands: scene.source.record.flag.bands,
+        kind: 'fact',
+      });
+      cards.push({
+        kicker: `${scene.target.record.name.toUpperCase()} · FACT`,
+        headline: scene.target.record.fact,
+        subtext: `2nd Country · ${scene.target.record.continent} · ${scene.target.record.totalAreaKm2.toLocaleString('en-US')} km²`,
+        accent: theme.targetGlowColor,
+        flagBands: scene.target.record.flag.bands,
+        kind: 'fact',
+      });
+    }
+
+    const tickerStart = timeline.totalDuration <= 10 ? timeline.totalDuration * 0.3 : 5.0;
+    const tickerEnd = Math.max(
+      tickerStart + 1.0,
+      Math.min(timeline.endCardStart, timeline.totalDuration) - 0.35
+    );
+
+    if (cards.length > 0 && t >= tickerStart && t < tickerEnd) {
+      const windowDur = tickerEnd - tickerStart;
+      const slotDur = windowDur / cards.length;
+      const elapsed = t - tickerStart;
+      const cardIdx = Math.min(cards.length - 1, Math.floor(elapsed / slotDur));
+      const localT = elapsed - cardIdx * slotDur;
+      const card = cards[cardIdx];
+
+      const enterDur = Math.min(0.42, slotDur * 0.22);
+      const exitDur = Math.min(0.32, slotDur * 0.16);
+      const enterP = Math.min(1, localT / Math.max(0.05, enterDur));
+      const exitP =
+        localT > slotDur - exitDur
+          ? Math.min(1, (localT - (slotDur - exitDur)) / Math.max(0.05, exitDur))
+          : 0;
+
+      const enterEase = 1 - Math.pow(1 - enterP, 3);
+      const exitEase = exitP * exitP;
+      const alpha = enterEase * (1 - exitEase);
+      const slideY = (1 - enterEase) * 32 - exitEase * 18;
+
+      const cardX = 64;
+      const cardY = 1604 + slideY;
+      const cardW = CANVAS_W - 128;
+      const cardH = 186;
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+
+      // Frosted dark motion card container
+      ctx.shadowColor = card.accent;
+      ctx.shadowBlur = 18 * glowIntensity;
+      ctx.fillStyle = 'rgba(8, 13, 24, 0.94)';
+      ctx.strokeStyle = card.accent;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 16);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Clip inside card for flag stripe & progress bar
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 16);
+      ctx.clip();
+
+      // Animated left flag-color accent strip
+      const stripeW = 14;
+      const bands = card.flagBands.length > 0 ? card.flagBands : [card.accent];
+      const revealH = cardH * enterEase;
+      bands.forEach((bColor, bIdx) => {
+        const bh = revealH / bands.length;
+        ctx.fillStyle = bColor;
+        ctx.fillRect(cardX, cardY + bIdx * bh, stripeW, bh + 1);
+      });
+
+      // Bottom time progress sweep bar
+      const slotProg = Math.min(1, Math.max(0, localT / slotDur));
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillRect(cardX + stripeW, cardY + cardH - 6, cardW - stripeW, 6);
+      ctx.fillStyle = card.accent;
+      ctx.fillRect(cardX + stripeW, cardY + cardH - 6, (cardW - stripeW) * slotProg, 6);
+
+      ctx.restore();
+
+      // Card Kicker (no 01/04 index counter)
+      const contentX = cardX + 38;
+      const contentW = cardW - 68;
+
+      ctx.font = '700 22px Outfit, system-ui, sans-serif';
+      ctx.fillStyle = card.accent;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(card.kicker, contentX, cardY + 22, contentW);
+
+      // Headline: animated count-up for Area, wrapped crisp prose for Facts
+      ctx.textAlign = 'left';
+      if (card.kind === 'area' && card.numericTarget !== undefined) {
+        const countDur = Math.min(0.7, slotDur * 0.35);
+        const countP = Math.min(1, localT / Math.max(0.08, countDur));
+        const countEase = 1 - Math.pow(1 - countP, 3);
+        const shownVal = Math.round(card.numericTarget * countEase).toLocaleString('en-US');
+
+        ctx.font = '800 50px Outfit, system-ui, sans-serif';
+        ctx.fillStyle = theme.titleColor;
+        ctx.fillText(`${shownVal} km²`, contentX, cardY + 58, contentW);
+
+        ctx.font = '500 23px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = theme.subLabelColor;
+        ctx.fillText(card.subtext, contentX, cardY + 124, contentW);
+      } else {
+        ctx.font = '600 26px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = theme.titleColor;
+        const factLines = wrapTextLines(ctx, card.headline, contentW).slice(0, 2);
+        factLines.forEach((line, lIdx) => {
+          ctx.fillText(line, contentX, cardY + 58 + lIdx * 34, contentW);
+        });
+
+        ctx.font = '500 20px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.9)';
+        ctx.fillText(card.subtext, contentX, cardY + 134, contentW);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // 8. Subtle Creator Handle Watermark on canvas
   const handle = config.creatorHandle.trim();
   if (handle) {
     ctx.save();
@@ -698,7 +885,7 @@ export function renderFrame(
     ctx.fillStyle = 'rgba(241, 245, 249, 0.55)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(handle, 54, CANVAS_H - 54);
+    ctx.fillText(handle, 64, CANVAS_H - 42);
     ctx.restore();
   }
 
