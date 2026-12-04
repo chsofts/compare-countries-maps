@@ -17,6 +17,8 @@ import {
   X,
   Maximize2,
   Minimize2,
+  Mic,
+  Loader2,
 } from 'lucide-react';
 import {
   COUNTRIES,
@@ -31,7 +33,15 @@ import {
   buildComparisonScene,
 } from '@/lib/geo-slicer';
 import { RenderConfig, renderFrame } from '@/lib/canvas-renderer';
-import { MUSIC_MOODS, MusicMood, renderSceneAudioBuffer } from '@/lib/audio-synth';
+import {
+  MUSIC_MOODS,
+  MusicMood,
+  TTS_VOICES,
+  TtsVoiceName,
+  VoiceoverClipPlacement,
+  computeFactTickerWindows,
+  renderSceneAudioBuffer,
+} from '@/lib/audio-synth';
 import { ExportResult, exportComparisonVideo } from '@/lib/video-exporter';
 import CountrySelect from './CountrySelect';
 import AtlasBrowser from './AtlasBrowser';
@@ -50,8 +60,20 @@ interface SavedProject {
   includeEndCard: boolean;
   showAreaTicker?: boolean;
   showFactTicker?: boolean;
+  enableFactVoiceover?: boolean;
+  ttsVoice?: TtsVoiceName;
+  voiceoverVolume?: number;
   musicMood: MusicMood;
   savedAt: string;
+}
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes.buffer;
 }
 
 const STORAGE_KEY = 'geopour_saved_projects_v1';
@@ -72,13 +94,23 @@ export default function MapFitStudio() {
   const [showAreaTicker, setShowAreaTicker] = useState<boolean>(true);
   const [showFactTicker, setShowFactTicker] = useState<boolean>(true);
 
-  // Audio state
+  // Audio & Fact Voiceover state
   const [musicMood, setMusicMood] = useState<MusicMood>('synth-pulse');
   const [volume, setVolume] = useState<number>(0.7);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [customAudioBuffer, setCustomAudioBuffer] = useState<AudioBuffer | null>(null);
   const [customAudioName, setCustomAudioName] = useState<string>('');
   const [renderedAudio, setRenderedAudio] = useState<AudioBuffer | null>(null);
+  const [enableFactVoiceover, setEnableFactVoiceover] = useState<boolean>(false);
+  const [ttsVoice, setTtsVoice] = useState<TtsVoiceName>('Kore');
+  const [voiceoverVolume, setVoiceoverVolume] = useState<number>(0.9);
+  const [voiceoverBuffers, setVoiceoverBuffers] = useState<{
+    key: string;
+    fact1: AudioBuffer;
+    fact2: AudioBuffer;
+  } | null>(null);
+  const [isGeneratingVoice, setIsGeneratingVoice] = useState<boolean>(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   // Playback & fullscreen state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -173,12 +205,96 @@ export default function MapFitStudio() {
     };
   }, []);
 
-  // Pre-render synchronized AudioBuffer whenever scene or audio settings change
+  const expectedVoiceKey = `${sourceRecord.id}-${targetRecord.id}-${ttsVoice}`;
+
+  const fetchSingleTtsClip = useCallback(
+    async (text: string, voice: TtsVoiceName, signal?: AbortSignal): Promise<AudioBuffer> => {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          voiceName: voice,
+          style: 'Clear, engaging short-form geography narrator',
+        }),
+        signal,
+      });
+      const data = (await res.json()) as { audioBase64?: string; error?: string };
+      if (!res.ok || !data.audioBase64) {
+        throw new Error(data.error || 'Voiceover generation failed.');
+      }
+
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const decodeCtx = new Ctx();
+      try {
+        return await decodeCtx.decodeAudioData(base64ToArrayBuffer(data.audioBase64));
+      } finally {
+        await decodeCtx.close().catch(() => {});
+      }
+    },
+    []
+  );
+
+  const generateFactVoiceoverClips = useCallback(
+    async (signal?: AbortSignal) => {
+      setIsGeneratingVoice(true);
+      setVoiceError(null);
+      try {
+        const fact1Text = `${sourceRecord.name}. ${sourceRecord.fact}`;
+        const fact2Text = `${targetRecord.name}. ${targetRecord.fact}`;
+        const [fact1, fact2] = await Promise.all([
+          fetchSingleTtsClip(fact1Text, ttsVoice, signal),
+          fetchSingleTtsClip(fact2Text, ttsVoice, signal),
+        ]);
+        const next = { key: expectedVoiceKey, fact1, fact2 };
+        setVoiceoverBuffers(next);
+        return next;
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setVoiceError((err as Error).message || 'Could not generate voiceover.');
+        }
+        throw err;
+      } finally {
+        setIsGeneratingVoice(false);
+      }
+    },
+    [expectedVoiceKey, fetchSingleTtsClip, sourceRecord, targetRecord, ttsVoice]
+  );
+
+  const buildVoiceoverPlacements = useCallback(
+    (buffers: { key: string; fact1: AudioBuffer; fact2: AudioBuffer } | null): VoiceoverClipPlacement[] => {
+      if (!showFactTicker || !enableFactVoiceover || !buffers || buffers.key !== expectedVoiceKey) {
+        return [];
+      }
+      const windows = computeFactTickerWindows(scene, showAreaTicker, showFactTicker);
+      if (windows.length < 2) return [];
+      return [
+        {
+          buffer: buffers.fact1,
+          startSec: windows[0].startSec + 0.1,
+          maxDurationSec: Math.max(0.6, windows[0].durationSec - 0.1),
+        },
+        {
+          buffer: buffers.fact2,
+          startSec: windows[1].startSec + 0.1,
+          maxDurationSec: Math.max(0.6, windows[1].durationSec - 0.1),
+        },
+      ];
+    },
+    [enableFactVoiceover, expectedVoiceKey, scene, showAreaTicker, showFactTicker]
+  );
+
+  // Pre-render synchronized AudioBuffer whenever scene, music, or voiceover settings change
   useEffect(() => {
     let cancelled = false;
+    const voiceoverClips = buildVoiceoverPlacements(voiceoverBuffers);
     renderSceneAudioBuffer(scene, musicMood, {
       customAudio: customAudioBuffer,
       volume,
+      voiceoverClips,
+      voiceoverVolume,
     })
       .then((buf) => {
         if (!cancelled) setRenderedAudio(buf);
@@ -189,7 +305,7 @@ export default function MapFitStudio() {
     return () => {
       cancelled = true;
     };
-  }, [scene, musicMood, customAudioBuffer, volume]);
+  }, [scene, musicMood, customAudioBuffer, volume, voiceoverBuffers, voiceoverVolume, buildVoiceoverPlacements]);
 
   const stopAudio = useCallback(() => {
     if (audioSourceRef.current) {
@@ -386,6 +502,9 @@ export default function MapFitStudio() {
       includeEndCard,
       showAreaTicker,
       showFactTicker,
+      enableFactVoiceover,
+      ttsVoice,
+      voiceoverVolume,
       musicMood,
       savedAt: new Date().toLocaleDateString(),
     };
@@ -413,6 +532,9 @@ export default function MapFitStudio() {
     setIncludeEndCard(proj.includeEndCard);
     setShowAreaTicker(proj.showAreaTicker ?? true);
     setShowFactTicker(proj.showFactTicker ?? true);
+    setEnableFactVoiceover(proj.enableFactVoiceover ?? false);
+    setTtsVoice(proj.ttsVoice ?? 'Kore');
+    setVoiceoverVolume(proj.voiceoverVolume ?? 0.9);
     setMusicMood(proj.musicMood);
     setCurrentTime(0);
     setActiveTab('studio');
@@ -445,9 +567,19 @@ export default function MapFitStudio() {
     exportAbortRef.current = abort;
 
     try {
+      let activeVoiceBuffers = voiceoverBuffers;
+      if (showFactTicker && enableFactVoiceover && activeVoiceBuffers?.key !== expectedVoiceKey) {
+        setExportProgress(2);
+        setExportStatus('Generating fact voiceover...');
+        activeVoiceBuffers = await generateFactVoiceoverClips(abort.signal);
+      }
+
+      const voiceoverClips = buildVoiceoverPlacements(activeVoiceBuffers);
       const audio = await renderSceneAudioBuffer(scene, musicMood, {
         customAudio: customAudioBuffer,
         volume,
+        voiceoverClips,
+        voiceoverVolume,
       });
       const result = await exportComparisonVideo(scene, renderConfig, audio, {
         fps: 30,
@@ -461,7 +593,7 @@ export default function MapFitStudio() {
       setExportResult(result);
       setExportUrl(url);
     } catch (err) {
-      if ((err as Error).message !== 'Export cancelled') {
+      if ((err as Error).name !== 'AbortError' && (err as Error).message !== 'Export cancelled') {
         setExportError((err as Error).message || 'Video export failed.');
       }
     } finally {
@@ -916,6 +1048,112 @@ export default function MapFitStudio() {
                     className="w-4 h-4 accent-cyan-400 rounded"
                   />
                 </label>
+
+                {showFactTicker && (
+                  <div className="mt-2 pl-3 border-l-2 border-cyan-500/40 space-y-2.5 pt-1">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-slate-200">
+                        Voiceover for Facts
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#0B101C] border border-slate-800 rounded-md w-28 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setEnableFactVoiceover(false)}
+                          className={`py-1 text-[11px] font-semibold rounded ${
+                            !enableFactVoiceover
+                              ? 'bg-slate-800 text-slate-100'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          No
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEnableFactVoiceover(true)}
+                          className={`py-1 text-[11px] font-semibold rounded ${
+                            enableFactVoiceover
+                              ? 'bg-cyan-500/20 text-cyan-200'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Yes
+                        </button>
+                      </div>
+                    </div>
+
+                    {enableFactVoiceover && (
+                      <div className="space-y-2.5">
+                        <div>
+                          <label htmlFor="tts-voice-select" className="block text-[11px] font-medium text-slate-400 mb-1">
+                            Narrator Voice
+                          </label>
+                          <select
+                            id="tts-voice-select"
+                            value={ttsVoice}
+                            onChange={(e) => setTtsVoice(e.target.value as TtsVoiceName)}
+                            className="w-full px-2.5 py-1.5 bg-[#0B101C] border border-slate-700/80 hover:border-slate-500 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
+                          >
+                            {TTS_VOICES.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.label} — {v.description}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-4">
+                          <label className="text-xs font-medium text-slate-400 whitespace-nowrap">
+                            Voiceover Volume:{' '}
+                            <span className="font-mono-tabular text-slate-200">
+                              {Math.round(voiceoverVolume * 100)}%
+                            </span>
+                          </label>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={voiceoverVolume}
+                            onChange={(e) => setVoiceoverVolume(parseFloat(e.target.value))}
+                            className="w-36 accent-cyan-400"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => generateFactVoiceoverClips().catch(() => {})}
+                            disabled={isGeneratingVoice}
+                            className="px-3 py-1.5 bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-50 border border-cyan-500/40 text-cyan-200 text-xs font-semibold rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                          >
+                            {isGeneratingVoice ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Mic className="w-3.5 h-3.5" />
+                            )}
+                            {isGeneratingVoice
+                              ? 'Generating...'
+                              : voiceoverBuffers?.key === expectedVoiceKey
+                                ? 'Regenerate Voiceover'
+                                : 'Generate Voiceover'}
+                          </button>
+
+                          <span className="text-[11px] text-slate-400 truncate">
+                            {voiceoverBuffers?.key === expectedVoiceKey
+                              ? `Ready (${sourceRecord.id} & ${targetRecord.id})`
+                              : 'Auto-generates before export'}
+                          </span>
+                        </div>
+
+                        {voiceError && (
+                          <div className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-md px-2.5 py-1.5">
+                            {voiceError}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
