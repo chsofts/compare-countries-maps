@@ -1,0 +1,1120 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  Download,
+  ArrowLeftRight,
+  Volume2,
+  VolumeX,
+  Upload,
+  BookmarkPlus,
+  Trash2,
+  Check,
+  Film,
+  X,
+} from 'lucide-react';
+import {
+  COUNTRIES,
+  PRESET_PAIRS,
+  VIDEO_THEMES,
+  getCountryById,
+} from '@/lib/countries-data';
+import {
+  CANVAS_H,
+  CANVAS_W,
+  ComparisonScene,
+  buildComparisonScene,
+} from '@/lib/geo-slicer';
+import { RenderConfig, renderFrame } from '@/lib/canvas-renderer';
+import { MUSIC_MOODS, MusicMood, renderSceneAudioBuffer } from '@/lib/audio-synth';
+import { ExportResult, exportComparisonVideo } from '@/lib/video-exporter';
+import CountrySelect from './CountrySelect';
+import AtlasBrowser from './AtlasBrowser';
+
+interface SavedProject {
+  id: string;
+  name: string;
+  sourceId: string;
+  targetId: string;
+  customTitle: string;
+  creatorHandle: string;
+  themeId: string;
+  fillStyle: 'bands' | 'solid';
+  durationSec: number;
+  glowIntensity: number;
+  includeEndCard: boolean;
+  musicMood: MusicMood;
+  savedAt: string;
+}
+
+const STORAGE_KEY = 'geopour_saved_projects_v1';
+
+export default function MapFitStudio() {
+  const [activeTab, setActiveTab] = useState<'studio' | 'atlas' | 'saved'>('studio');
+
+  // Core country & customization state
+  const [sourceId, setSourceId] = useState<string>('IND');
+  const [targetId, setTargetId] = useState<string>('ARG');
+  const [customTitle, setCustomTitle] = useState<string>('');
+  const [creatorHandle, setCreatorHandle] = useState<string>('@geopourstudio');
+  const [themeId, setThemeId] = useState<string>(VIDEO_THEMES[0].id);
+  const [fillStyle, setFillStyle] = useState<'bands' | 'solid'>('bands');
+  const [durationSec, setDurationSec] = useState<number>(24);
+  const [glowIntensity, setGlowIntensity] = useState<number>(1.0);
+  const [includeEndCard, setIncludeEndCard] = useState<boolean>(true);
+
+  // Audio state
+  const [musicMood, setMusicMood] = useState<MusicMood>('synth-pulse');
+  const [volume, setVolume] = useState<number>(0.7);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [customAudioBuffer, setCustomAudioBuffer] = useState<AudioBuffer | null>(null);
+  const [customAudioName, setCustomAudioName] = useState<string>('');
+  const [renderedAudio, setRenderedAudio] = useState<AudioBuffer | null>(null);
+
+  // Playback state
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [currentTime, setCurrentTime] = useState<number>(0);
+
+  // Saved projects
+  const [savedProjects, setSavedProjects] = useState<SavedProject[]>([]);
+  const [justSavedNotice, setJustSavedNotice] = useState<boolean>(false);
+
+  // Export state
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportProgress, setExportProgress] = useState<number>(0);
+  const [exportStatus, setExportStatus] = useState<string>('');
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null);
+  const [exportUrl, setExportUrl] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  // Refs for canvas & Web Audio playback
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const rafRef = useRef<number | null>(null);
+  const playStartWallRef = useRef<number>(0);
+  const playOffsetRef = useRef<number>(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const audioUploadRef = useRef<HTMLInputElement>(null);
+
+  const sourceRecord = useMemo(
+    () => getCountryById(sourceId) ?? COUNTRIES[0],
+    [sourceId]
+  );
+  const targetRecord = useMemo(
+    () => getCountryById(targetId) ?? COUNTRIES[1],
+    [targetId]
+  );
+  const activeTheme = useMemo(
+    () => VIDEO_THEMES.find((t) => t.id === themeId) ?? VIDEO_THEMES[0],
+    [themeId]
+  );
+
+  const renderConfig: RenderConfig = useMemo(
+    () => ({
+      customTitle,
+      creatorHandle,
+      theme: activeTheme,
+      fillStyle,
+      glowIntensity,
+      includeEndCard,
+    }),
+    [customTitle, creatorHandle, activeTheme, fillStyle, glowIntensity, includeEndCard]
+  );
+
+  // Build spatial scene synchronously from bundled Natural Earth geometry
+  const scene: ComparisonScene = useMemo(() => {
+    return buildComparisonScene(sourceRecord, targetRecord, {
+      durationSec,
+      includeEndCard,
+    });
+  }, [sourceRecord, targetRecord, durationSec, includeEndCard]);
+
+  // Load saved projects from localStorage on mount
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as SavedProject[];
+          if (Array.isArray(parsed)) setSavedProjects(parsed);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Pre-render synchronized AudioBuffer whenever scene or audio settings change
+  useEffect(() => {
+    let cancelled = false;
+    renderSceneAudioBuffer(scene, musicMood, {
+      customAudio: customAudioBuffer,
+      volume,
+    })
+      .then((buf) => {
+        if (!cancelled) setRenderedAudio(buf);
+      })
+      .catch(() => {
+        if (!cancelled) setRenderedAudio(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scene, musicMood, customAudioBuffer, volume]);
+
+  const stopAudio = useCallback(() => {
+    if (audioSourceRef.current) {
+      try {
+        audioSourceRef.current.stop();
+        audioSourceRef.current.disconnect();
+      } catch {
+        // already stopped
+      }
+      audioSourceRef.current = null;
+    }
+  }, []);
+
+  const startAudioAt = useCallback(
+    (offsetSec: number) => {
+      stopAudio();
+      if (!renderedAudio || isMuted) return;
+
+      try {
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new Ctx();
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = renderedAudio;
+        const gain = ctx.createGain();
+        gain.gain.value = isMuted ? 0 : 1;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(0, Math.max(0, Math.min(offsetSec, renderedAudio.duration - 0.05)));
+        audioSourceRef.current = src;
+        gainNodeRef.current = gain;
+      } catch {
+        // ignore audio errors
+      }
+    },
+    [renderedAudio, isMuted, stopAudio]
+  );
+
+  // Sync mute state immediately while playing
+  useEffect(() => {
+    if (gainNodeRef.current) {
+      gainNodeRef.current.gain.value = isMuted ? 0 : 1;
+    }
+  }, [isMuted]);
+
+  // Draw current frame whenever scene, config, or scrubbed time changes
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    renderFrame(ctx, scene, currentTime, renderConfig);
+  }, [scene, currentTime, renderConfig, activeTab]);
+
+  // Animation playback loop
+  useEffect(() => {
+    if (!isPlaying) {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      stopAudio();
+      return;
+    }
+
+    playStartWallRef.current = performance.now();
+    playOffsetRef.current = currentTime >= scene.timeline.totalDuration - 0.05 ? 0 : currentTime;
+    startAudioAt(playOffsetRef.current);
+
+    const tick = () => {
+      const elapsed = (performance.now() - playStartWallRef.current) / 1000;
+      const nextTime = playOffsetRef.current + elapsed;
+
+      if (nextTime >= scene.timeline.totalDuration) {
+        setCurrentTime(scene.timeline.totalDuration);
+        setIsPlaying(false);
+        stopAudio();
+        return;
+      }
+
+      setCurrentTime(nextTime);
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      stopAudio();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying, scene, renderConfig]);
+
+  // Reset playback when countries change
+  const selectPair = (newSourceId: string, newTargetId: string) => {
+    setIsPlaying(false);
+    stopAudio();
+    setSourceId(newSourceId);
+    setTargetId(newTargetId);
+    setCurrentTime(0);
+    playOffsetRef.current = 0;
+  };
+
+  const handleSwapCountries = () => {
+    selectPair(targetId, sourceId);
+  };
+
+  const handleSeek = (t: number) => {
+    const clamped = Math.max(0, Math.min(t, scene.timeline.totalDuration));
+    setCurrentTime(clamped);
+    playOffsetRef.current = clamped;
+    playStartWallRef.current = performance.now();
+    if (isPlaying) {
+      startAudioAt(clamped);
+    }
+  };
+
+  const handleRestart = () => {
+    setCurrentTime(0);
+    playOffsetRef.current = 0;
+    setIsPlaying(true);
+  };
+
+  const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const arr = await file.arrayBuffer();
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new Ctx();
+      const decoded = await ctx.decodeAudioData(arr);
+      setCustomAudioBuffer(decoded);
+      setCustomAudioName(file.name);
+      await ctx.close();
+    } catch {
+      setCustomAudioName('Unsupported audio file');
+    }
+  };
+
+  const handleSaveProject = () => {
+    const newEntry: SavedProject = {
+      id: `${sourceId}-${targetId}-${Date.now()}`,
+      name: customTitle.trim() || `${sourceRecord.name} inside ${targetRecord.name}`,
+      sourceId,
+      targetId,
+      customTitle,
+      creatorHandle,
+      themeId,
+      fillStyle,
+      durationSec,
+      glowIntensity,
+      includeEndCard,
+      musicMood,
+      savedAt: new Date().toLocaleDateString(),
+    };
+    const next = [newEntry, ...savedProjects].slice(0, 24);
+    setSavedProjects(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    setJustSavedNotice(true);
+    setTimeout(() => setJustSavedNotice(false), 1800);
+  };
+
+  const handleLoadProject = (proj: SavedProject) => {
+    setIsPlaying(false);
+    setSourceId(proj.sourceId);
+    setTargetId(proj.targetId);
+    setCustomTitle(proj.customTitle);
+    setCreatorHandle(proj.creatorHandle);
+    setThemeId(proj.themeId);
+    setFillStyle(proj.fillStyle);
+    setDurationSec(proj.durationSec);
+    setGlowIntensity(proj.glowIntensity);
+    setIncludeEndCard(proj.includeEndCard);
+    setMusicMood(proj.musicMood);
+    setCurrentTime(0);
+    setActiveTab('studio');
+  };
+
+  const handleDeleteProject = (id: string) => {
+    const next = savedProjects.filter((p) => p.id !== id);
+    setSavedProjects(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleExportVideo = async () => {
+    setIsPlaying(false);
+    stopAudio();
+    if (exportUrl) {
+      URL.revokeObjectURL(exportUrl);
+      setExportUrl(null);
+    }
+    setExportResult(null);
+    setExportError(null);
+    setExportProgress(0);
+    setExportStatus('Preparing 1080×1920 render...');
+    setIsExporting(true);
+
+    const abort = new AbortController();
+    exportAbortRef.current = abort;
+
+    try {
+      const audio = await renderSceneAudioBuffer(scene, musicMood, {
+        customAudio: customAudioBuffer,
+        volume,
+      });
+      const result = await exportComparisonVideo(scene, renderConfig, audio, {
+        fps: 30,
+        signal: abort.signal,
+        onProgress: (pct, msg) => {
+          setExportProgress(pct);
+          setExportStatus(msg);
+        },
+      });
+      const url = URL.createObjectURL(result.blob);
+      setExportResult(result);
+      setExportUrl(url);
+    } catch (err) {
+      if ((err as Error).message !== 'Export cancelled') {
+        setExportError((err as Error).message || 'Video export failed.');
+      }
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleCancelExport = () => {
+    exportAbortRef.current?.abort();
+    setIsExporting(false);
+  };
+
+  const beatMarkers = useMemo(() => {
+    const tl = scene.timeline;
+    const markers: Array<{ label: string; time: number }> = [
+      { label: 'Hook', time: 0 },
+      { label: 'Pour', time: tl.pourStart },
+    ];
+    if (tl.oneLeftPauseStart !== null) {
+      markers.push({ label: 'One Left', time: tl.oneLeftPauseStart });
+    }
+    markers.push({ label: 'Full', time: tl.pourEnd });
+    markers.push({ label: 'Verdict', time: tl.verdictStart });
+    markers.push({ label: 'Comparison', time: tl.punchlineStart });
+    if (includeEndCard) {
+      markers.push({ label: 'End Card', time: tl.endCardStart });
+    }
+    return markers;
+  }, [scene.timeline, includeEndCard]);
+
+  return (
+    <div className="min-h-screen bg-[#0B0F17] text-slate-100 flex flex-col">
+      {/* Top Bar Contract: 3 zones separated by gap-8 */}
+      <header className="border-b border-slate-800/90 bg-[#0D121D] px-6 py-3.5 flex items-center justify-between gap-8 sticky top-0 z-40">
+        <a
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            setActiveTab('studio');
+          }}
+          className="text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0 font-display"
+        >
+          GeoPour Studio
+        </a>
+
+        <nav className="flex items-center gap-6 text-sm font-medium">
+          <button
+            type="button"
+            onClick={() => setActiveTab('studio')}
+            className={`whitespace-nowrap shrink-0 transition-colors pb-0.5 ${
+              activeTab === 'studio'
+                ? 'text-cyan-300 border-b-2 border-cyan-400'
+                : 'text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            Video Studio
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('atlas')}
+            className={`whitespace-nowrap shrink-0 transition-colors pb-0.5 ${
+              activeTab === 'atlas'
+                ? 'text-cyan-300 border-b-2 border-cyan-400'
+                : 'text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            Saved Atlas ({COUNTRIES.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('saved')}
+            className={`whitespace-nowrap shrink-0 transition-colors pb-0.5 ${
+              activeTab === 'saved'
+                ? 'text-cyan-300 border-b-2 border-cyan-400'
+                : 'text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            Saved Projects ({savedProjects.length})
+          </button>
+        </nav>
+
+        <div className="shrink-0">
+          <button
+            type="button"
+            onClick={handleExportVideo}
+            disabled={isExporting}
+            className="px-4 py-2 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <Film className="w-4 h-4" />
+            Export 1080×1920 MP4
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      {activeTab === 'atlas' ? (
+        <AtlasBrowser
+          sourceId={sourceId}
+          targetId={targetId}
+          onSetSource={(id) => selectPair(id, targetId)}
+          onSetTarget={(id) => selectPair(sourceId, id)}
+          onBackToStudio={() => setActiveTab('studio')}
+        />
+      ) : activeTab === 'saved' ? (
+        <div className="max-w-5xl mx-auto w-full px-6 py-8">
+          <div className="flex items-center justify-between pb-5 border-b border-slate-800">
+            <div>
+              <h1 className="text-2xl font-bold text-slate-100">Saved Comparison Projects</h1>
+              <p className="text-sm text-slate-400 mt-1">
+                Reload your saved country pairs, titles, and color themes in one click.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('studio')}
+              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-xs font-semibold rounded-lg text-slate-100 whitespace-nowrap shrink-0"
+            >
+              Back to Studio
+            </button>
+          </div>
+
+          {savedProjects.length === 0 ? (
+            <div className="mt-8 p-10 border border-slate-800 rounded-xl bg-[#0E1422] text-center">
+              <p className="text-sm text-slate-300 font-medium">No saved projects yet.</p>
+              <p className="text-xs text-slate-400 mt-1">
+                Configure any pair like India inside Pakistan in the Video Studio and click Save Project.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('studio')}
+                className="mt-4 px-4 py-2 bg-cyan-400 text-slate-950 text-xs font-semibold rounded-lg"
+              >
+                Open Studio
+              </button>
+            </div>
+          ) : (
+            <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+              {savedProjects.map((proj) => {
+                const s = getCountryById(proj.sourceId);
+                const t = getCountryById(proj.targetId);
+                return (
+                  <div
+                    key={proj.id}
+                    className="p-4 border border-slate-800 rounded-xl bg-[#0F1624] flex items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-100 truncate">
+                        {proj.name}
+                      </div>
+                      <div className="text-xs text-slate-400 mt-1 flex items-center gap-2">
+                        <span>{s?.name ?? proj.sourceId} → {t?.name ?? proj.targetId}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{proj.durationSec}s</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{proj.savedAt}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleLoadProject(proj)}
+                        className="px-3 py-1.5 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-xs font-semibold rounded-md whitespace-nowrap"
+                      >
+                        Load
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProject(proj.id)}
+                        aria-label="Delete saved project"
+                        className="p-1.5 text-slate-400 hover:text-rose-400 rounded-md hover:bg-slate-800"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Configuration Column */}
+          <section className="lg:col-span-5 space-y-5 bg-[#0F1624] border border-slate-800 rounded-xl p-5">
+            {/* Quick Presets */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="text-sm font-semibold text-slate-200">Quick Comparisons</h2>
+                <button
+                  type="button"
+                  onClick={handleSaveProject}
+                  className="text-xs font-medium text-cyan-300 hover:text-cyan-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  {justSavedNotice ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      Saved
+                    </>
+                  ) : (
+                    <>
+                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      Save Project
+                    </>
+                  )}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {PRESET_PAIRS.map((p) => {
+                  const active = p.sourceId === sourceId && p.targetId === targetId;
+                  return (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => selectPair(p.sourceId, p.targetId)}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                        active
+                          ? 'bg-cyan-500/15 border-cyan-400/60 text-cyan-100'
+                          : 'bg-[#0B101C] border-slate-800 hover:border-slate-600 text-slate-300'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold truncate">{p.label}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{p.tag}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-800/80 pt-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-slate-200">
+                  Country Selection (1st into 2nd)
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleSwapCountries}
+                  className="px-2.5 py-1 bg-[#0B101C] border border-slate-700 hover:border-slate-500 rounded-md text-xs font-medium text-slate-300 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-cyan-400" />
+                  Swap
+                </button>
+              </div>
+
+              <CountrySelect
+                label="1st Country (Source — Poured Right Map)"
+                selectedId={sourceId}
+                disabledId={targetId}
+                onSelect={(id) => selectPair(id, targetId)}
+              />
+
+              <CountrySelect
+                label="2nd Country (Target — Container Left Outline)"
+                selectedId={targetId}
+                disabledId={sourceId}
+                onSelect={(id) => selectPair(sourceId, id)}
+              />
+            </div>
+
+            {/* Video Title & Handle */}
+            <div className="border-t border-slate-800/80 pt-4 space-y-3">
+              <h2 className="text-sm font-semibold text-slate-200">Title & Branding</h2>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-medium text-slate-400">Video Hook Title</label>
+                  {customTitle && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomTitle('')}
+                      className="text-[11px] text-cyan-400 hover:underline"
+                    >
+                      Reset to auto
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder={`Does ${sourceRecord.name} fit inside ${targetRecord.name}?`}
+                  className="w-full px-3 py-2 bg-[#0B101C] border border-slate-700/80 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Creator Handle (Watermark & End Card)
+                </label>
+                <input
+                  type="text"
+                  value={creatorHandle}
+                  onChange={(e) => setCreatorHandle(e.target.value)}
+                  placeholder="@geopourstudio"
+                  className="w-full px-3 py-2 bg-[#0B101C] border border-slate-700/80 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+            </div>
+
+            {/* 5 Color & Text Styles */}
+            <div className="border-t border-slate-800/80 pt-4 space-y-2.5">
+              <h2 className="text-sm font-semibold text-slate-200">
+                Color & Text Style ({VIDEO_THEMES.length} Presets)
+              </h2>
+              <div className="grid grid-cols-1 gap-1.5">
+                {VIDEO_THEMES.map((t) => {
+                  const selected = t.id === themeId;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setThemeId(t.id)}
+                      className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-3 text-left transition-colors ${
+                        selected
+                          ? 'bg-slate-800/70 border-cyan-400/70'
+                          : 'bg-[#0B101C] border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-100">{t.name}</div>
+                        <div className="text-[11px] text-slate-400 truncate">{t.description}</div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-white/20"
+                          style={{ backgroundColor: t.targetGlowColor }}
+                        />
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-white/20"
+                          style={{ backgroundColor: t.accentColor }}
+                        />
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-white/20"
+                          style={{ backgroundColor: t.leftoverGlowColor }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Visual Effects & Timing */}
+            <div className="border-t border-slate-800/80 pt-4 space-y-3">
+              <h2 className="text-sm font-semibold text-slate-200">Effects & Pacing</h2>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Pour Fill Style
+                  </label>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B101C] border border-slate-800 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setFillStyle('bands')}
+                      className={`py-1.5 text-xs font-medium rounded ${
+                        fillStyle === 'bands'
+                          ? 'bg-slate-800 text-slate-100'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Flag Bands
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFillStyle('solid')}
+                      className={`py-1.5 text-xs font-medium rounded ${
+                        fillStyle === 'solid'
+                          ? 'bg-slate-800 text-slate-100'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Solid Flag
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Video Length
+                  </label>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B101C] border border-slate-800 rounded-lg">
+                    {[18, 24, 30].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => {
+                          setDurationSec(sec);
+                          setCurrentTime(0);
+                          setIsPlaying(false);
+                        }}
+                        className={`py-1.5 text-xs font-mono-tabular font-medium rounded ${
+                          durationSec === sec
+                            ? 'bg-slate-800 text-slate-100'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4">
+                <label className="text-xs font-medium text-slate-400 whitespace-nowrap">
+                  Outline Glow: <span className="font-mono-tabular text-slate-200">{glowIntensity.toFixed(1)}x</span>
+                </label>
+                <input
+                  type="range"
+                  min={0.4}
+                  max={1.6}
+                  step={0.1}
+                  value={glowIntensity}
+                  onChange={(e) => setGlowIntensity(parseFloat(e.target.value))}
+                  className="w-40 accent-cyan-400"
+                />
+              </div>
+
+              <label className="flex items-center justify-between cursor-pointer pt-1">
+                <span className="text-xs font-medium text-slate-300">
+                  Include Creator Handle End Card
+                </span>
+                <input
+                  type="checkbox"
+                  checked={includeEndCard}
+                  onChange={(e) => setIncludeEndCard(e.target.checked)}
+                  className="w-4 h-4 accent-cyan-400 rounded"
+                />
+              </label>
+            </div>
+
+            {/* Music & Audio */}
+            <div className="border-t border-slate-800/80 pt-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-slate-200">Music & Sound Sync</h2>
+                <button
+                  type="button"
+                  onClick={() => audioUploadRef.current?.click()}
+                  className="text-xs font-medium text-cyan-300 hover:text-cyan-200 flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Upload MP3/WAV
+                </button>
+                <input
+                  ref={audioUploadRef}
+                  type="file"
+                  accept="audio/*"
+                  onChange={handleAudioUpload}
+                  className="hidden"
+                />
+              </div>
+
+              {customAudioName ? (
+                <div className="flex items-center justify-between px-3 py-2 bg-[#0B101C] border border-cyan-500/40 rounded-lg text-xs">
+                  <span className="text-cyan-200 truncate">Track: {customAudioName}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomAudioBuffer(null);
+                      setCustomAudioName('');
+                    }}
+                    className="text-slate-400 hover:text-slate-200 ml-2 shrink-0"
+                  >
+                    Clear
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {MUSIC_MOODS.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setMusicMood(m.id)}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                        musicMood === m.id
+                          ? 'bg-slate-800/80 border-cyan-400/60 text-slate-100'
+                          : 'bg-[#0B101C] border-slate-800 hover:border-slate-600 text-slate-400'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{m.label}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{m.description}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-4">
+                <label className="text-xs font-medium text-slate-400 whitespace-nowrap">
+                  Music Volume: <span className="font-mono-tabular text-slate-200">{Math.round(volume * 100)}%</span>
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={volume}
+                  onChange={(e) => setVolume(parseFloat(e.target.value))}
+                  className="w-40 accent-cyan-400"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Right Stage: 9:16 Live Canvas Preview + Verified Fact Sheet */}
+          <section className="lg:col-span-7 flex flex-col gap-5">
+            <div className="bg-[#0F1624] border border-slate-800 rounded-xl p-5 flex flex-col items-center">
+              {/* 9:16 Stage Frame */}
+              <div className="w-full max-w-[360px] aspect-[9/16] rounded-xl overflow-hidden border border-slate-700/80 shadow-2xl bg-[#060A15]">
+                <canvas
+                  ref={canvasRef}
+                  width={CANVAS_W}
+                  height={CANVAS_H}
+                  className="w-full h-full block"
+                />
+              </div>
+
+              {/* Playback Transport */}
+              <div className="w-full max-w-[540px] mt-5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsPlaying((p) => !p)}
+                      className="px-4 py-2 bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold text-xs rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                      {isPlaying ? 'Pause' : 'Play Preview'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRestart}
+                      className="p-2 bg-[#0B101C] border border-slate-700 hover:border-slate-500 rounded-lg text-slate-300"
+                      title="Restart from 0s"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsMuted((m) => !m)}
+                      className="p-2 bg-[#0B101C] border border-slate-700 hover:border-slate-500 rounded-lg text-slate-300"
+                      title={isMuted ? 'Unmute audio' : 'Mute audio'}
+                    >
+                      {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  <div className="text-xs font-mono-tabular text-slate-300">
+                    {currentTime.toFixed(1)}s / {scene.timeline.totalDuration.toFixed(1)}s
+                  </div>
+                </div>
+
+                {/* Scrubber */}
+                <input
+                  type="range"
+                  min={0}
+                  max={scene.timeline.totalDuration}
+                  step={0.05}
+                  value={currentTime}
+                  onChange={(e) => handleSeek(parseFloat(e.target.value))}
+                  className="w-full accent-cyan-400"
+                />
+
+                {/* Clickable Beat Markers */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {beatMarkers.map((m) => (
+                    <button
+                      key={m.label}
+                      type="button"
+                      onClick={() => handleSeek(m.time)}
+                      className="px-2 py-1 text-[11px] font-medium bg-[#0B101C] border border-slate-800 hover:border-cyan-500/50 text-slate-300 rounded whitespace-nowrap shrink-0"
+                    >
+                      {m.label} · {m.time.toFixed(1)}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Verified Fact Sheet & Math Check */}
+            <div className="bg-[#0F1624] border border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+                <h2 className="text-sm font-semibold text-slate-100">
+                  Verified Area Fact Sheet & Scale Check
+                </h2>
+                <span className="text-xs text-slate-400">
+                  Source: CIA World Factbook & Wikipedia Total Area · Equal-Area Projection
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div>
+                  <div className="text-xs text-slate-400">1st: {sourceRecord.name}</div>
+                  <div className="text-base font-bold font-mono-tabular text-slate-100 mt-0.5">
+                    {sourceRecord.totalAreaKm2.toLocaleString('en-US')} km²
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">2nd: {targetRecord.name}</div>
+                  <div className="text-base font-bold font-mono-tabular text-cyan-300 mt-0.5">
+                    {targetRecord.totalAreaKm2.toLocaleString('en-US')} km²
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">
+                    {scene.doesFit ? 'Remaining Room' : 'Leftover Area'}
+                  </div>
+                  <div className="text-base font-bold font-mono-tabular text-amber-300 mt-0.5">
+                    {scene.leftoverKm2.toLocaleString('en-US')} km²
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">Closest Match</div>
+                  <div className="text-base font-bold text-emerald-300 mt-0.5 truncate">
+                    {scene.comparison.country.name}
+                  </div>
+                  <div className="text-[11px] font-mono-tabular text-slate-400">
+                    {scene.comparison.country.totalAreaKm2.toLocaleString('en-US')} km² ({scene.comparison.diffPercent}% diff)
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-400">
+                <div>
+                  <span className="font-semibold text-slate-200">{sourceRecord.name}:</span>{' '}
+                  {sourceRecord.fact}
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-200">{targetRecord.name}:</span>{' '}
+                  {targetRecord.fact}
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      )}
+
+      {/* Video Export Progress / Download Modal */}
+      {(isExporting || exportUrl || exportError) && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#111827] border border-slate-700 rounded-xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-100">
+                {isExporting
+                  ? 'Rendering 1080×1920 Video'
+                  : exportError
+                    ? 'Export Error'
+                    : 'Video Export Complete'}
+              </h3>
+              {!isExporting && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (exportUrl) URL.revokeObjectURL(exportUrl);
+                    setExportUrl(null);
+                    setExportError(null);
+                  }}
+                  className="text-slate-400 hover:text-slate-200 p-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {isExporting && (
+              <div className="space-y-3">
+                <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-cyan-400 transition-all duration-150"
+                    style={{ width: `${exportProgress}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-xs text-slate-300">
+                  <span className="truncate">{exportStatus}</span>
+                  <span className="font-mono-tabular shrink-0 ml-2">{exportProgress}%</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelExport}
+                  className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 rounded-lg"
+                >
+                  Cancel Render
+                </button>
+              </div>
+            )}
+
+            {exportError && (
+              <div className="text-sm text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg p-3">
+                {exportError}
+              </div>
+            )}
+
+            {exportUrl && exportResult && (
+              <div className="space-y-4">
+                <div className="text-xs text-slate-400 flex items-center gap-2">
+                  <span>1080×1920 · 30fps</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{exportResult.encoderUsed}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{(exportResult.blob.size / (1024 * 1024)).toFixed(1)} MB</span>
+                </div>
+
+                <div className="w-44 mx-auto aspect-[9/16] rounded-lg overflow-hidden border border-slate-700 bg-black">
+                  <video src={exportUrl} controls className="w-full h-full object-contain" />
+                </div>
+
+                <a
+                  href={exportUrl}
+                  download={`${sourceRecord.id.toLowerCase()}-in-${targetRecord.id.toLowerCase()}-1080x1920.${exportResult.extension}`}
+                  className="w-full py-2.5 bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold text-sm rounded-lg flex items-center justify-center gap-2"
+                >
+                  <Download className="w-4 h-4" />
+                  Download .{exportResult.extension.toUpperCase()} Video
+                </a>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

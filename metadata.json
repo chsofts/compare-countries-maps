@@ -1,0 +1,6 @@
+{
+  "name": "GeoPour Studio — Country Map Fit Video Maker",
+  "description": "Create animated vertical country map size comparison videos with real Natural Earth outlines, flag-band pouring transitions, verified area math, and 1080x1920 MP4 export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
