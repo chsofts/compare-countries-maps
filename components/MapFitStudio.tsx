@@ -5,7 +5,6 @@ import {
   Play,
   Pause,
   RotateCcw,
-  Download,
   ArrowLeftRight,
   Volume2,
   VolumeX,
@@ -78,6 +77,7 @@ import KeyframeTimeline from './KeyframeTimeline';
 import FlagStylePicker from './FlagStylePicker';
 import AreaAnalyticsDashboard from './AreaAnalyticsDashboard';
 import { MapAnnotationOverlay, MapAnnotationToolbar } from './MapAnnotationLayer';
+import VideoShareModule from './VideoShareModal';
 
 interface SavedProject {
   id: string;
@@ -2147,7 +2147,7 @@ export default function MapFitStudio() {
       {/* Video Export Progress / Download Modal */}
       {(isExporting || exportUrl || exportError) && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#111827] border border-slate-700 rounded-xl p-6 space-y-4 shadow-2xl">
+          <div className="w-full max-w-lg bg-[#111827] border border-slate-700 rounded-xl p-6 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-100">
                 {isExporting
@@ -2200,28 +2200,18 @@ export default function MapFitStudio() {
             )}
 
             {exportUrl && exportResult && (
-              <div className="space-y-4">
-                <div className="text-xs text-slate-400 flex items-center gap-2">
-                  <span>{exportResult.width}×{exportResult.height} · 30fps</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{exportResult.encoderUsed}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{(exportResult.blob.size / (1024 * 1024)).toFixed(1)} MB</span>
-                </div>
-
-                <div className="w-44 mx-auto aspect-[9/16] rounded-lg overflow-hidden border border-slate-700 bg-black">
-                  <video src={exportUrl} controls className="w-full h-full object-contain" />
-                </div>
-
-                <a
-                  href={exportUrl}
-                  download={`${sourceRecord.id.toLowerCase()}-in-${targetRecord.id.toLowerCase()}-${exportResult.resolutionId}.${exportResult.extension}`}
-                  className="w-full py-2.5 bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold text-sm rounded-lg flex items-center justify-center gap-2"
-                >
-                  <Download className="w-4 h-4" />
-                  Download .{exportResult.extension.toUpperCase()} Video
-                </a>
-              </div>
+              <VideoShareModule
+                exportResult={exportResult}
+                exportUrl={exportUrl}
+                sourceName={sourceRecord.name}
+                targetName={targetRecord.name}
+                sourceId={sourceRecord.id}
+                targetId={targetRecord.id}
+                customTitle={customTitle}
+                durationSec={scene.timeline.totalDuration}
+                doesFit={scene.doesFit}
+                maxFillPct={scene.maxFillPct}
+              />
             )}
           </div>
         </div>
