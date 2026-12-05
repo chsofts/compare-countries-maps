@@ -1,4 +1,10 @@
-import { FlagSpec, MAP_VISUAL_THEMES, MapVisualTheme, VideoThemeStyle } from './countries-data';
+import {
+  FlagSpec,
+  MAP_VISUAL_THEMES,
+  MapVisualTheme,
+  PourTransitionId,
+  VideoThemeStyle,
+} from './countries-data';
 import { CANVAS_H, CANVAS_W, ComparisonScene, MapTile } from './geo-slicer';
 
 export interface RenderConfig {
@@ -6,6 +12,7 @@ export interface RenderConfig {
   creatorHandle: string;
   theme: VideoThemeStyle;
   mapVisual?: MapVisualTheme;
+  pourTransition?: PourTransitionId;
   fillStyle: 'bands' | 'solid';
   glowIntensity: number; // 0.4 to 1.6
   includeEndCard: boolean;
@@ -579,6 +586,7 @@ export function renderFrame(
   const t = Math.max(0, Math.min(timeSec, scene.timeline.totalDuration));
   const { theme, glowIntensity } = config;
   const mapVisual = config.mapVisual ?? MAP_VISUAL_THEMES[0];
+  const pourTransition: PourTransitionId = config.pourTransition ?? 'ribbon-stream';
   const isLight = mapVisual.isLight;
   const titleColor = isLight ? '#0F172A' : theme.titleColor;
   const subLabelColor = isLight ? '#334155' : theme.subLabelColor;
@@ -829,6 +837,7 @@ export function renderFrame(
   } else {
     // Segmented repeating horizontal flag bands (Reference video style)
     const dotColor = scene.source.record.flag.whiteBandDotColor;
+    const isActivelyPouring = t >= timeline.pourStart && t < timeline.pourEnd;
     for (let i = 0; i < filledCount; i++) {
       const tile = scene.targetTiles[i];
       const bandIdx = Math.floor(tile.relYFromBottom / bandHeightPx) % palette.length;
@@ -844,8 +853,46 @@ export function renderFrame(
       } else {
         ctx.fillStyle = bandColor;
       }
-      ctx.fillRect(tile.x, tile.y, tile.w + 0.5, Math.max(2, tile.h - 1.2));
+
+      if (pourTransition === 'pixel-dissolve' && isActivelyPouring && i >= filledCount - 34) {
+        const edgeRatio = (filledCount - i) / 34;
+        const microW = Math.max(2, tile.w * (0.45 + 0.55 * edgeRatio));
+        ctx.fillRect(tile.x + (tile.w - microW) * 0.5, tile.y, microW, Math.max(2, tile.h - 1.2));
+      } else {
+        ctx.fillRect(tile.x, tile.y, tile.w + 0.5, Math.max(2, tile.h - 1.2));
+      }
+
+      if (pourTransition === 'geometric-grid' && isActivelyPouring && i >= filledCount - 30) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(tile.x, tile.y, tile.w, Math.max(2, tile.h - 1.2));
+      }
     }
+  }
+
+  // Animated liquid meniscus crest along active Target fill edge when Liquid Wave is active
+  if (
+    pourTransition === 'liquid-wave' &&
+    filledCount > 0 &&
+    t >= timeline.pourStart &&
+    t < timeline.pourEnd + 0.25
+  ) {
+    const topTile = scene.targetTiles[Math.min(scene.targetTiles.length - 1, filledCount - 1)];
+    const waveY = topTile.y;
+    const crestColor = palette[Math.floor(topTile.relYFromBottom / bandHeightPx) % palette.length];
+    ctx.save();
+    ctx.fillStyle = crestColor;
+    ctx.globalAlpha = 0.88;
+    ctx.beginPath();
+    ctx.moveTo(scene.target.bounds.x - 4, waveY + 18);
+    for (let wx = scene.target.bounds.x - 4; wx <= scene.target.bounds.x + scene.target.bounds.w + 8; wx += 14) {
+      const wy = waveY + Math.sin(wx * 0.055 + t * 10) * 7;
+      ctx.lineTo(wx, wy);
+    }
+    ctx.lineTo(scene.target.bounds.x + scene.target.bounds.w + 8, waveY + 18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   // Highlight remaining empty room in target if Source fits inside Target
@@ -922,7 +969,7 @@ export function renderFrame(
   ctx.stroke(sourcePath);
   ctx.restore();
 
-  // 5. Draw Flying Slice Ribbons arcing from Source directly onto Target's exact interior tiles
+  // 5. Draw Flying Transition Elements arcing from Source directly onto Target's exact interior tiles
   if (activeFlyingTiles.length > 0 && scene.targetTiles.length > 0) {
     ctx.save();
     for (let i = 0; i < activeFlyingTiles.length; i++) {
@@ -931,22 +978,96 @@ export function renderFrame(
 
       // Land squarely inside Target's actual outline at the exact mapped interior tile
       const destTile = scene.targetTiles[tile.targetTileIdx] ?? scene.targetTiles[0];
-
-      const curX = tile.x + (destTile.x - tile.x) * eased;
-      const arcLift = -Math.sin(progress * Math.PI) * 72;
-      const curY = tile.y + (destTile.y - tile.y) * eased + arcLift;
-
-      const curW = tile.w + (destTile.w - tile.w) * eased;
-      const curH = tile.h + (destTile.h - tile.h) * eased;
-
       const sliceColor = getFlagColorAtNormalized(scene.source.record.flag, tile.nx, tile.ny);
-      const streakW = curW * (1 + Math.sin(progress * Math.PI) * 0.65);
+      const baseAlpha = progress > 0.88 ? 1 - (progress - 0.88) * 3 : 0.95;
 
-      ctx.fillStyle = sliceColor;
-      ctx.shadowColor = sliceColor;
-      ctx.shadowBlur = (progress > 0.78 ? 14 : 8) * glowIntensity;
-      ctx.globalAlpha = progress > 0.88 ? 1 - (progress - 0.88) * 3 : 0.95;
-      ctx.fillRect(curX, curY, streakW, curH);
+      if (pourTransition === 'liquid-wave') {
+        const curX = tile.x + (destTile.x - tile.x) * eased;
+        const waveArc =
+          -Math.sin(progress * Math.PI) * 78 +
+          Math.sin(progress * Math.PI * 3 + tile.ny * 10) * 28;
+        const curY = tile.y + (destTile.y - tile.y) * eased + waveArc;
+        const curW = tile.w + (destTile.w - tile.w) * eased;
+        const curH = tile.h + (destTile.h - tile.h) * eased;
+
+        // Soft trailing fluid wake + rounded droplet
+        const trailX = tile.x + (destTile.x - tile.x) * Math.max(0, eased - 0.08);
+        const trailY = tile.y + (destTile.y - tile.y) * Math.max(0, eased - 0.08) + waveArc * 0.9;
+        ctx.fillStyle = sliceColor;
+        ctx.globalAlpha = baseAlpha * 0.32;
+        ctx.beginPath();
+        ctx.roundRect(trailX, trailY, curW * 1.15, curH * 0.9, 6);
+        ctx.fill();
+
+        ctx.shadowColor = sliceColor;
+        ctx.shadowBlur = (progress > 0.78 ? 16 : 10) * glowIntensity * glowScale;
+        ctx.globalAlpha = baseAlpha;
+        ctx.beginPath();
+        ctx.roundRect(curX, curY, curW * 1.35, curH * 1.15, 7);
+        ctx.fill();
+      } else if (pourTransition === 'geometric-grid') {
+        const stepX = Math.pow(eased, 0.72);
+        const stepY = Math.pow(eased, 1.35);
+        const curX = tile.x + (destTile.x - tile.x) * stepX;
+        const curY = tile.y + (destTile.y - tile.y) * stepY - Math.sin(progress * Math.PI) * 44;
+        const curW = tile.w + (destTile.w - tile.w) * eased;
+        const curH = tile.h + (destTile.h - tile.h) * eased;
+        const cx = curX + curW * 0.5;
+        const cy = curY + curH * 0.5;
+        const angle = (1 - progress) * Math.PI * 0.75 * (i % 2 === 0 ? 1 : -1);
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+        ctx.fillStyle = sliceColor;
+        ctx.shadowColor = sliceColor;
+        ctx.shadowBlur = 8 * glowIntensity * glowScale;
+        ctx.globalAlpha = baseAlpha;
+        ctx.fillRect(-curW * 0.6, -curH * 0.6, curW * 1.2, curH * 1.2);
+        ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.45)' : 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(-curW * 0.6, -curH * 0.6, curW * 1.2, curH * 1.2);
+        ctx.restore();
+      } else if (pourTransition === 'pixel-dissolve') {
+        const spread = Math.sin(progress * Math.PI);
+        const baseX = tile.x + (destTile.x - tile.x) * eased;
+        const baseY = tile.y + (destTile.y - tile.y) * eased - spread * 54;
+        const curW = tile.w + (destTile.w - tile.w) * eased;
+        const curH = tile.h + (destTile.h - tile.h) * eased;
+
+        ctx.fillStyle = sliceColor;
+        ctx.shadowColor = sliceColor;
+        ctx.shadowBlur = 6 * glowIntensity * glowScale;
+
+        for (let pIdx = 0; pIdx < 3; pIdx++) {
+          const jx = Math.sin((i + 1) * 12.9898 + pIdx * 41.2 + tile.nx * 78.233) * 26 * spread;
+          const jy = Math.cos((i + 1) * 45.164 + pIdx * 19.7 + tile.ny * 93.719) * 26 * spread;
+          const pxSize = Math.max(3, (curW * 0.72) * (1 - 0.25 * spread));
+          const pySize = Math.max(3, (curH * 0.72) * (1 - 0.25 * spread));
+          ctx.globalAlpha = baseAlpha * (pIdx === 0 ? 0.95 : 0.72);
+          ctx.fillRect(
+            Math.round((baseX + jx) / 2) * 2,
+            Math.round((baseY + jy) / 2) * 2,
+            pxSize,
+            pySize
+          );
+        }
+      } else {
+        // Classic Ribbon Stream
+        const curX = tile.x + (destTile.x - tile.x) * eased;
+        const arcLift = -Math.sin(progress * Math.PI) * 72;
+        const curY = tile.y + (destTile.y - tile.y) * eased + arcLift;
+
+        const curW = tile.w + (destTile.w - tile.w) * eased;
+        const curH = tile.h + (destTile.h - tile.h) * eased;
+        const streakW = curW * (1 + Math.sin(progress * Math.PI) * 0.65);
+
+        ctx.fillStyle = sliceColor;
+        ctx.shadowColor = sliceColor;
+        ctx.shadowBlur = (progress > 0.78 ? 14 : 8) * glowIntensity * glowScale;
+        ctx.globalAlpha = baseAlpha;
+        ctx.fillRect(curX, curY, streakW, curH);
+      }
     }
     ctx.restore();
   }

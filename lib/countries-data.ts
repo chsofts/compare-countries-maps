@@ -208,6 +208,41 @@ export const MAP_VISUAL_THEMES: MapVisualTheme[] = [
   },
 ];
 
+export type PourTransitionId =
+  | 'ribbon-stream'
+  | 'liquid-wave'
+  | 'geometric-grid'
+  | 'pixel-dissolve';
+
+export interface PourTransitionOption {
+  id: PourTransitionId;
+  name: string;
+  description: string;
+}
+
+export const POUR_TRANSITIONS: PourTransitionOption[] = [
+  {
+    id: 'ribbon-stream',
+    name: 'Ribbon Stream',
+    description: 'Classic horizontal slice ribbons arcing smoothly across',
+  },
+  {
+    id: 'liquid-wave',
+    name: 'Liquid Wave',
+    description: 'Undulating fluid droplets & cresting wave fill meniscus',
+  },
+  {
+    id: 'geometric-grid',
+    name: 'Geometric Grid',
+    description: 'Stepped orthogonal trajectory with rotating crystal shards',
+  },
+  {
+    id: 'pixel-dissolve',
+    name: 'Pixel Dissolve',
+    description: 'Scattered digital micro-pixels coalescing inside target',
+  },
+];
+
 // Core detailed country entries with custom flag emblems and verified total areas (CIA World Factbook / Wikipedia)
 const DETAILED_COUNTRIES: CountryRecord[] = [
   {

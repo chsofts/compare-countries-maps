@@ -24,6 +24,8 @@ import {
   COUNTRIES,
   MAP_VISUAL_THEMES,
   MapVisualId,
+  POUR_TRANSITIONS,
+  PourTransitionId,
   PRESET_PAIRS,
   VIDEO_THEMES,
   getCountryById,
@@ -57,6 +59,7 @@ interface SavedProject {
   creatorHandle: string;
   themeId: string;
   mapVisualId?: MapVisualId;
+  pourTransition?: PourTransitionId;
   fillStyle: 'bands' | 'solid';
   durationSec: number;
   glowIntensity: number;
@@ -91,6 +94,7 @@ export default function MapFitStudio() {
   const [creatorHandle, setCreatorHandle] = useState<string>('@geopourstudio');
   const [themeId, setThemeId] = useState<string>(VIDEO_THEMES[0].id);
   const [mapVisualId, setMapVisualId] = useState<MapVisualId>('dark-grid');
+  const [pourTransition, setPourTransition] = useState<PourTransitionId>('ribbon-stream');
   const [fillStyle, setFillStyle] = useState<'bands' | 'solid'>('bands');
   const [durationSec, setDurationSec] = useState<number>(25);
   const [glowIntensity, setGlowIntensity] = useState<number>(1.0);
@@ -168,6 +172,7 @@ export default function MapFitStudio() {
       creatorHandle,
       theme: activeTheme,
       mapVisual: activeMapVisual,
+      pourTransition,
       fillStyle,
       glowIntensity,
       includeEndCard,
@@ -179,6 +184,7 @@ export default function MapFitStudio() {
       creatorHandle,
       activeTheme,
       activeMapVisual,
+      pourTransition,
       fillStyle,
       glowIntensity,
       includeEndCard,
@@ -507,6 +513,7 @@ export default function MapFitStudio() {
       creatorHandle,
       themeId,
       mapVisualId,
+      pourTransition,
       fillStyle,
       durationSec,
       glowIntensity,
@@ -538,6 +545,7 @@ export default function MapFitStudio() {
     setCreatorHandle(proj.creatorHandle);
     setThemeId(proj.themeId);
     setMapVisualId(proj.mapVisualId ?? 'dark-grid');
+    setPourTransition(proj.pourTransition ?? 'ribbon-stream');
     setFillStyle(proj.fillStyle);
     setDurationSec(proj.durationSec);
     setGlowIntensity(proj.glowIntensity);
@@ -995,6 +1003,37 @@ export default function MapFitStudio() {
             {/* Visual Effects & Timing */}
             <div className="border-t border-slate-800/80 pt-4 space-y-3">
               <h2 className="text-sm font-semibold text-slate-200">Effects & Pacing</h2>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="pour-transition-select" className="text-xs font-medium text-slate-400">
+                    Pouring Transition Effect
+                  </label>
+                  <span className="text-[11px] text-cyan-300">
+                    {POUR_TRANSITIONS.find((pt) => pt.id === pourTransition)?.name}
+                  </span>
+                </div>
+                <div id="pour-transition-select" className="grid grid-cols-2 gap-1.5">
+                  {POUR_TRANSITIONS.map((pt) => {
+                    const selected = pt.id === pourTransition;
+                    return (
+                      <button
+                        key={pt.id}
+                        type="button"
+                        onClick={() => setPourTransition(pt.id)}
+                        className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                          selected
+                            ? 'bg-cyan-500/15 border-cyan-400/70 text-cyan-100'
+                            : 'bg-[#0B101C] border-slate-800 hover:border-slate-600 text-slate-300'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold truncate">{pt.name}</div>
+                        <div className="text-[11px] text-slate-400 truncate">{pt.description}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
