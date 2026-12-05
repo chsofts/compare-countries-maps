@@ -41,12 +41,8 @@ export function computeFactTickerWindows(
   if (!showFactTicker) return [];
   const { timeline } = scene;
   const totalCards = (showAreaTicker ? 2 : 0) + 2;
-  const baseDur = timeline.baseDuration ?? timeline.totalDuration;
-  const tickerStart = baseDur <= 10 ? baseDur * 0.3 : 5.0;
-  const tickerEnd = Math.max(
-    tickerStart + 1.0,
-    Math.min(timeline.endCardStart, baseDur) - 0.35
-  );
+  const tickerStart = timeline.tickerStart;
+  const tickerEnd = Math.max(tickerStart + 0.5, timeline.tickerEnd);
   const slotDur = (tickerEnd - tickerStart) / totalCards;
   const firstFactIdx = showAreaTicker ? 2 : 0;
 

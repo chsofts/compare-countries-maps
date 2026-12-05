@@ -40,6 +40,7 @@ import {
   CANVAS_H,
   CANVAS_W,
   ComparisonScene,
+  TimelineKeyframeFractions,
   buildComparisonScene,
 } from '@/lib/geo-slicer';
 import { RenderConfig, renderFrame } from '@/lib/canvas-renderer';
@@ -71,6 +72,7 @@ import {
 } from '@/lib/video-exporter';
 import CountrySelect from './CountrySelect';
 import AtlasBrowser from './AtlasBrowser';
+import KeyframeTimeline from './KeyframeTimeline';
 
 interface SavedProject {
   id: string;
@@ -99,6 +101,7 @@ interface SavedProject {
   musicFadeInSec?: number;
   musicFadeOutEnabled?: boolean;
   musicFadeOutSec?: number;
+  customKeyframes?: TimelineKeyframeFractions | null;
   savedAt: string;
 }
 
@@ -133,6 +136,7 @@ export default function MapFitStudio() {
   const [exportResolution, setExportResolution] = useState<ExportResolutionId>('1080p');
   const [showAreaTicker, setShowAreaTicker] = useState<boolean>(true);
   const [showFactTicker, setShowFactTicker] = useState<boolean>(true);
+  const [customKeyframes, setCustomKeyframes] = useState<TimelineKeyframeFractions | null>(null);
 
   // Audio & Fact Voiceover state
   const [musicMood, setMusicMood] = useState<MusicMood>('synth-pulse');
@@ -252,8 +256,17 @@ export default function MapFitStudio() {
       includeEndCard,
       includeCta,
       ctaDurationSec: activeCtaLanguage.ctaDurationSec,
+      keyframes: customKeyframes,
     });
-  }, [sourceRecord, targetRecord, durationSec, includeEndCard, includeCta, activeCtaLanguage.ctaDurationSec]);
+  }, [
+    sourceRecord,
+    targetRecord,
+    durationSec,
+    includeEndCard,
+    includeCta,
+    activeCtaLanguage.ctaDurationSec,
+    customKeyframes,
+  ]);
 
   const currentSnapshot: ComparisonConfigSnapshot = useMemo(
     () => ({
@@ -279,6 +292,7 @@ export default function MapFitStudio() {
       musicMood,
       musicFadeInSec: musicFadeInEnabled ? musicFadeInSec : 0,
       musicFadeOutSec: musicFadeOutEnabled ? musicFadeOutSec : 0,
+      customKeyframes,
     }),
     [
       sourceId,
@@ -305,6 +319,7 @@ export default function MapFitStudio() {
       musicFadeInSec,
       musicFadeOutEnabled,
       musicFadeOutSec,
+      customKeyframes,
     ]
   );
 
@@ -740,6 +755,7 @@ export default function MapFitStudio() {
       musicFadeInSec,
       musicFadeOutEnabled,
       musicFadeOutSec,
+      customKeyframes,
       savedAt: new Date().toLocaleDateString(),
     };
     const next = [newEntry, ...savedProjects].slice(0, 24);
@@ -779,6 +795,7 @@ export default function MapFitStudio() {
     setMusicFadeInSec(proj.musicFadeInSec ?? 1.0);
     setMusicFadeOutEnabled(proj.musicFadeOutEnabled ?? true);
     setMusicFadeOutSec(proj.musicFadeOutSec ?? 1.5);
+    setCustomKeyframes(proj.customKeyframes ?? null);
     setCurrentTime(0);
     setActiveTab('studio');
   };
@@ -822,6 +839,7 @@ export default function MapFitStudio() {
     if (inSec > 0) setMusicFadeInSec(inSec);
     setMusicFadeOutEnabled(outSec > 0);
     if (outSec > 0) setMusicFadeOutSec(outSec);
+    setCustomKeyframes(entry.customKeyframes ?? null);
     setCurrentTime(0);
     playOffsetRef.current = 0;
     setRecentHistory((prev) => pushComparisonHistory(prev, entry));
@@ -1959,6 +1977,23 @@ export default function MapFitStudio() {
                 </div>
               </div>
             </div>
+
+            {/* Interactive Keyframe Timeline for Map Transitions & Fact Ticker */}
+            <KeyframeTimeline
+              timeline={scene.timeline}
+              baseDuration={durationSec}
+              includeEndCard={includeEndCard}
+              includeCta={includeCta}
+              showAreaTicker={showAreaTicker}
+              showFactTicker={showFactTicker}
+              currentTime={currentTime}
+              customKeyframes={customKeyframes}
+              onChangeKeyframes={(next) => {
+                if (isPlaying) setIsPlaying(false);
+                setCustomKeyframes(next);
+              }}
+              onSeek={handleSeek}
+            />
 
             {/* Verified Fact Sheet & Math Check */}
             <div className="bg-[#0F1624] border border-slate-800 rounded-xl p-5 space-y-4">

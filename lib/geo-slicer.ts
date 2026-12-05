@@ -57,6 +57,109 @@ export interface ProjectedCountry {
   center: { x: number; y: number };
 }
 
+export interface TimelineKeyframeFractions {
+  pourStart: number;
+  pourEnd: number;
+  verdictStart: number;
+  punchlineStart: number;
+  endCardStart: number;
+  tickerStart: number;
+  tickerEnd: number;
+}
+
+export function getDefaultKeyframeFractions(
+  baseDuration: number,
+  includeEndCard: boolean
+): TimelineKeyframeFractions {
+  const safeBase = Math.max(5, baseDuration);
+  const defaultTickerStartSec = safeBase <= 10 ? safeBase * 0.3 : 5.0;
+  const endCardFrac = includeEndCard ? 22.0 / 24 : 1.0;
+  const defaultTickerEndSec = Math.max(
+    defaultTickerStartSec + 1.0,
+    (includeEndCard ? endCardFrac * safeBase : safeBase) - 0.35
+  );
+
+  return {
+    pourStart: 1.2 / 24,
+    pourEnd: (includeEndCard ? 16.2 : 17.5) / 24,
+    verdictStart: (includeEndCard ? 17.4 : 18.8) / 24,
+    punchlineStart: (includeEndCard ? 19.3 : 20.8) / 24,
+    endCardStart: 22.0 / 24,
+    tickerStart: Math.min(0.85, defaultTickerStartSec / safeBase),
+    tickerEnd: Math.min(0.98, defaultTickerEndSec / safeBase),
+  };
+}
+
+export function resolveTimelineSeconds(
+  baseDuration: number,
+  includeEndCard: boolean,
+  custom?: Partial<TimelineKeyframeFractions> | null
+) {
+  const safeBase = Math.max(5, baseDuration);
+  const defaults = getDefaultKeyframeFractions(safeBase, includeEndCard);
+  const f: TimelineKeyframeFractions = {
+    pourStart: custom?.pourStart ?? defaults.pourStart,
+    pourEnd: custom?.pourEnd ?? defaults.pourEnd,
+    verdictStart: custom?.verdictStart ?? defaults.verdictStart,
+    punchlineStart: custom?.punchlineStart ?? defaults.punchlineStart,
+    endCardStart: custom?.endCardStart ?? defaults.endCardStart,
+    tickerStart: custom?.tickerStart ?? defaults.tickerStart,
+    tickerEnd: custom?.tickerEnd ?? defaults.tickerEnd,
+  };
+
+  const minHook = Math.min(0.4, safeBase * 0.05);
+  const minPourSpan = Math.max(0.9, safeBase * 0.16);
+  const minVerdictGap = Math.max(0.25, safeBase * 0.025);
+  const minPunchGap = Math.max(0.35, safeBase * 0.04);
+  const minEndGap = includeEndCard ? Math.max(0.4, safeBase * 0.04) : 0;
+  const tailMargin = Math.min(0.5, safeBase * 0.05);
+
+  const maxEndCard = includeEndCard ? safeBase - tailMargin : safeBase;
+  const maxPunchline = maxEndCard - (includeEndCard ? minEndGap : Math.min(0.4, safeBase * 0.04));
+  const maxVerdict = maxPunchline - minPunchGap;
+  const maxPourEnd = maxVerdict - minVerdictGap;
+  const maxPourStart = maxPourEnd - minPourSpan;
+
+  const pourStart = Math.max(minHook, Math.min(maxPourStart, f.pourStart * safeBase));
+  const pourEnd = Math.max(pourStart + minPourSpan, Math.min(maxPourEnd, f.pourEnd * safeBase));
+  const verdictStart = Math.max(
+    pourEnd + minVerdictGap,
+    Math.min(maxVerdict, f.verdictStart * safeBase)
+  );
+  const punchlineStart = Math.max(
+    verdictStart + minPunchGap,
+    Math.min(maxPunchline, f.punchlineStart * safeBase)
+  );
+  const endCardStart = includeEndCard
+    ? Math.max(punchlineStart + minEndGap, Math.min(maxEndCard, f.endCardStart * safeBase))
+    : safeBase + 1;
+
+  const minTickerStart = Math.min(0.5, safeBase * 0.06);
+  const minTickerSpan = Math.max(0.8, safeBase * 0.1);
+  const tickerUpper = includeEndCard
+    ? Math.max(minTickerStart + minTickerSpan + 0.1, endCardStart - 0.15)
+    : safeBase - 0.15;
+
+  const tickerStart = Math.max(
+    minTickerStart,
+    Math.min(tickerUpper - minTickerSpan, f.tickerStart * safeBase)
+  );
+  const tickerEnd = Math.max(
+    tickerStart + minTickerSpan,
+    Math.min(tickerUpper, f.tickerEnd * safeBase)
+  );
+
+  return {
+    pourStart: Number(pourStart.toFixed(2)),
+    pourEnd: Number(pourEnd.toFixed(2)),
+    verdictStart: Number(verdictStart.toFixed(2)),
+    punchlineStart: Number(punchlineStart.toFixed(2)),
+    endCardStart: Number(endCardStart.toFixed(2)),
+    tickerStart: Number(tickerStart.toFixed(2)),
+    tickerEnd: Number(tickerEnd.toFixed(2)),
+  };
+}
+
 export interface ComparisonScene {
   source: ProjectedCountry;
   target: ProjectedCountry;
@@ -81,6 +184,8 @@ export interface ComparisonScene {
     verdictStart: number;
     punchlineStart: number;
     endCardStart: number;
+    tickerStart: number;
+    tickerEnd: number;
     baseDuration: number;
     ctaStart: number | null;
     ctaEnd: number | null;
@@ -177,6 +282,7 @@ export function buildComparisonScene(
     includeEndCard?: boolean;
     includeCta?: boolean;
     ctaDurationSec?: number;
+    keyframes?: Partial<TimelineKeyframeFractions> | null;
   }
 ): ComparisonScene {
   const includeEndCard = options?.includeEndCard ?? true;
@@ -513,12 +619,15 @@ export function buildComparisonScene(
   const totalDuration = Number((baseDuration + extraCtaDuration).toFixed(2));
 
   const timeScale = baseDuration / 24;
-  const hookEnd = 1.2 * timeScale;
-  const pourStart = hookEnd;
-  const pourEnd = (includeEndCard ? 16.2 : 17.5) * timeScale;
-  const verdictStart = (includeEndCard ? 17.4 : 18.8) * timeScale;
-  const punchlineStart = (includeEndCard ? 19.3 : 20.8) * timeScale;
-  const endCardStart = includeEndCard ? 22.0 * timeScale : baseDuration + 1;
+  const resolved = resolveTimelineSeconds(baseDuration, includeEndCard, options?.keyframes);
+  const hookEnd = resolved.pourStart;
+  const pourStart = resolved.pourStart;
+  const pourEnd = resolved.pourEnd;
+  const verdictStart = resolved.verdictStart;
+  const punchlineStart = resolved.punchlineStart;
+  const endCardStart = resolved.endCardStart;
+  const tickerStart = resolved.tickerStart;
+  const tickerEnd = resolved.tickerEnd;
   const ctaStart = includeCta ? baseDuration : null;
   const ctaEnd = includeCta ? totalDuration : null;
 
@@ -734,6 +843,8 @@ export function buildComparisonScene(
       verdictStart,
       punchlineStart,
       endCardStart,
+      tickerStart,
+      tickerEnd,
       baseDuration,
       ctaStart,
       ctaEnd,
