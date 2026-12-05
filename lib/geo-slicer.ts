@@ -2,6 +2,15 @@ import { geoAzimuthalEqualArea, geoArea, geoCentroid, geoDistance, geoPath, type
 import * as topojson from 'topojson-client';
 import countriesAtlas from 'world-atlas/countries-50m.json';
 import { CountryRecord, ComparisonMatch, findComparisonCountry } from './countries-data';
+import provincesDataRaw from './provinces-data.json';
+
+interface ProvincePoint {
+  name: string;
+  lng: number;
+  lat: number;
+}
+
+const PROVINCES_BY_COUNTRY = provincesDataRaw as Record<string, ProvincePoint[]>;
 
 export interface MapTile {
   x: number;
@@ -400,14 +409,56 @@ export function buildComparisonScene(
     relYFromBottom: tBounds.y + tBounds.h - (t.y + t.h * 0.5),
   }));
 
-  // Partition source tiles into 6 real geographic compass regions
-  const regionBuckets: Array<typeof rawSourceTiles> = COMPASS_ZONES.map(() => []);
+  // Partition source tiles by real States / Provinces (projected equal-area coordinates)
+  const rawProvinces = PROVINCES_BY_COUNTRY[sourceRecord.id] ?? [];
+  const projectedProvinces: Array<{ name: string; px: number; py: number; nx: number; ny: number }> = [];
+
+  for (const prov of rawProvinces) {
+    const pt = sourceProj([prov.lng, prov.lat]);
+    if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+    // Ignore any province centroid far outside the projected main landmass bounding box
+    if (
+      pt[0] < sBounds.x - sBounds.w * 0.2 ||
+      pt[0] > sBounds.x + sBounds.w * 1.2 ||
+      pt[1] < sBounds.y - sBounds.h * 0.2 ||
+      pt[1] > sBounds.y + sBounds.h * 1.2
+    ) {
+      continue;
+    }
+    projectedProvinces.push({
+      name: prov.name.toUpperCase(),
+      px: pt[0],
+      py: pt[1],
+      nx: (pt[0] - sBounds.x) / sBounds.w,
+      ny: (pt[1] - sBounds.y) / sBounds.h,
+    });
+  }
+
+  const zonesToUse =
+    projectedProvinces.length >= 2
+      ? projectedProvinces.sort((a, b) => {
+          // Sweep cleanly from Northeast / East across to West so any leftover stays contiguous
+          const scoreA = a.nx * 0.75 + (1 - a.ny) * 0.25;
+          const scoreB = b.nx * 0.75 + (1 - b.ny) * 0.25;
+          return scoreB - scoreA;
+        })
+      : COMPASS_ZONES.map((z) => ({
+          name: z.name,
+          px: sBounds.x + z.sx * sBounds.w,
+          py: sBounds.y + z.sy * sBounds.h,
+          nx: z.sx,
+          ny: z.sy,
+        }));
+
+  const regionBuckets: Array<typeof rawSourceTiles> = zonesToUse.map(() => []);
   for (const tile of rawSourceTiles) {
+    const tcx = tile.x + tile.w * 0.5;
+    const tcy = tile.y + tile.h * 0.5;
     let bestZone = 0;
     let bestDist = Infinity;
-    for (let z = 0; z < COMPASS_ZONES.length; z++) {
-      const dx = tile.nx - COMPASS_ZONES[z].sx;
-      const dy = tile.ny - COMPASS_ZONES[z].sy;
+    for (let z = 0; z < zonesToUse.length; z++) {
+      const dx = tcx - zonesToUse[z].px;
+      const dy = tcy - zonesToUse[z].py;
       const d = dx * dx + dy * dy;
       if (d < bestDist) {
         bestDist = d;
@@ -417,38 +468,18 @@ export function buildComparisonScene(
     regionBuckets[bestZone].push(tile);
   }
 
-  // Order tiles within each region cleanly (east-to-west / outer-to-inner)
-  // so that if pouring stops mid-region, the leftover is one contiguous western edge
+  // Order tiles within each state/province right-to-left so partial final leftover stays contiguous
   const orderedSourceTiles: Array<(typeof rawSourceTiles)[number] & { regionIndex: number }> = [];
   const activeRegions: Array<{ index: number; label: string; tiles: typeof rawSourceTiles }> = [];
 
   regionBuckets.forEach((bucket, idx) => {
     if (bucket.length === 0) return;
-    // Sort inner-to-outer (for WEST region, pour easternmost tiles first so westernmost remain!)
-    bucket.sort((a, b) => {
-      if (idx === 5) {
-        // WEST: pour right-to-left (east to west)
-        return b.nx - a.nx || a.ny - b.ny;
-      }
-      if (idx === 0 || idx === 1) {
-        // NORTHEAST / EAST: pour outer right-to-left
-        return b.nx - a.nx || a.ny - b.ny;
-      }
-      if (idx === 3) {
-        // NORTH: top to bottom
-        return a.ny - b.ny || b.nx - a.nx;
-      }
-      if (idx === 4) {
-        // SOUTH: bottom to top
-        return b.ny - a.ny || b.nx - a.nx;
-      }
-      return b.nx - a.nx || a.ny - b.ny;
-    });
+    bucket.sort((a, b) => b.nx - a.nx || a.ny - b.ny);
 
     const regionIdx = activeRegions.length;
     activeRegions.push({
       index: regionIdx,
-      label: COMPASS_ZONES[idx].name,
+      label: zonesToUse[idx].name,
       tiles: bucket,
     });
     for (const tile of bucket) {
@@ -503,11 +534,15 @@ export function buildComparisonScene(
     }
   }
 
-  // Dramatic "ONE LEFT" pause beat right before the final pouring region (when > 2 regions pour)
+  // Dramatic "ONE LEFT" pause beat right before the final pouring state/province (when majority pours)
   let oneLeftPauseStart: number | null = null;
   let oneLeftPauseEnd: number | null = null;
   let oneLeftLabel: string | null = null;
-  const pauseDuration = !doesFit && pouringRegionsMeta.length >= 3 ? 1.15 * timeScale : 0;
+  const canShowOneLeft =
+    !doesFit &&
+    pouringRegionsMeta.length >= 3 &&
+    cutoffTileCount / Math.max(1, totalSourceTiles) >= 0.55;
+  const pauseDuration = canShowOneLeft ? 1.15 * timeScale : 0;
   const activePourDuration = Math.max(2, pourEnd - pourStart - pauseDuration);
 
   const lastPourRegion = pouringRegionsMeta[pouringRegionsMeta.length - 1];

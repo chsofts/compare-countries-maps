@@ -380,9 +380,10 @@ export function renderFrame(
     return;
   }
 
-  // Compute pour progress & active region at time t
+  // Compute pour progress & active state/province at time t
   let landedCount = 0;
   let activeRegionLabel = '';
+  let activeRegionIndex = -1;
   const activeFlyingTiles: Array<{ tile: MapTile; progress: number }> = [];
 
   for (let i = 0; i < scene.cutoffTileCount; i++) {
@@ -404,6 +405,7 @@ export function renderFrame(
   for (const reg of scene.regions) {
     if (t >= reg.startSec && t <= reg.endSec) {
       activeRegionLabel = reg.label;
+      activeRegionIndex = reg.index;
       break;
     }
   }
@@ -474,7 +476,7 @@ export function renderFrame(
     } else if (t >= timeline.pourStart && t < timeline.pourEnd && activeRegionLabel) {
       ctx.font = '700 32px Outfit, system-ui, sans-serif';
       ctx.fillStyle = theme.subLabelColor;
-      ctx.fillText(`+ ${activeRegionLabel}`, CANVAS_W / 2, boxY - 16);
+      ctx.fillText(`+ ${activeRegionLabel}`, CANVAS_W / 2, boxY - 16, CANVAS_W - 120);
     } else if (t >= timeline.verdictStart && t < timeline.punchlineStart) {
       const pop = Math.min(1, (t - timeline.verdictStart) / 0.22);
       const verdictText = scene.doesFit
@@ -639,13 +641,16 @@ export function renderFrame(
     ctx.globalAlpha = 1;
   }
 
-  // Paint out poured tiles so the Source country empties region-by-region
+  // Highlight active state/province tiles slightly before they lift off, and paint out poured tiles
   for (let i = 0; i < scene.cutoffTileCount; i++) {
     const tile = scene.sourceTiles[i];
     if (t >= tile.pourStartSec) {
       const drainAlpha = Math.min(1, (t - tile.pourStartSec) / 0.12);
       ctx.fillStyle = `rgba(8, 12, 23, ${drainAlpha})`;
       ctx.fillRect(tile.x - 0.5, tile.y - 0.5, tile.w + 1.2, tile.h + 1.2);
+    } else if (activeRegionIndex >= 0 && tile.regionIndex === activeRegionIndex) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillRect(tile.x, tile.y, tile.w + 0.5, tile.h + 0.5);
     }
   }
 
