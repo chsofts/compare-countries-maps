@@ -243,6 +243,101 @@ export const POUR_TRANSITIONS: PourTransitionOption[] = [
   },
 ];
 
+export type MapOverlayId =
+  | 'none'
+  | 'geo-graticule'
+  | 'compass-cartography'
+  | 'topo-shading'
+  | 'hud-crosshair'
+  | 'orbital-radar';
+
+export interface MapOverlayTemplate {
+  id: MapOverlayId;
+  name: string;
+  description: string;
+  badge: string;
+}
+
+export const MAP_OVERLAY_TEMPLATES: MapOverlayTemplate[] = [
+  {
+    id: 'none',
+    name: 'Theme Default',
+    description: 'Clean background with no extra overlay layer',
+    badge: 'Clean',
+  },
+  {
+    id: 'geo-graticule',
+    name: 'Geographic Grid',
+    description: 'Curved lat/lon meridians, equator & degree labels',
+    badge: 'Grid',
+  },
+  {
+    id: 'compass-cartography',
+    name: 'Compass Rose & Atlas',
+    description: 'Ornate 8-point compass rose, neatline frame & scale bar',
+    badge: 'Compass',
+  },
+  {
+    id: 'topo-shading',
+    name: 'Topographical Shading',
+    description: 'Layered elevation hillshading & contour isolines',
+    badge: 'Relief',
+  },
+  {
+    id: 'hud-crosshair',
+    name: 'Telemetry Crosshair',
+    description: 'Corner frame brackets, rulers & center reticle',
+    badge: 'HUD',
+  },
+  {
+    id: 'orbital-radar',
+    name: 'Orbital Range Rings',
+    description: 'Concentric geodesic circles & azimuth spokes',
+    badge: 'Radar',
+  },
+];
+
+export type SceneTransitionId =
+  | 'cut'
+  | 'slide-in'
+  | 'zoom-pulse'
+  | 'fade-blur'
+  | 'wipe-reveal';
+
+export interface SceneTransitionOption {
+  id: SceneTransitionId;
+  name: string;
+  description: string;
+}
+
+export const SCENE_TRANSITIONS: SceneTransitionOption[] = [
+  {
+    id: 'cut',
+    name: 'Crisp Cut',
+    description: 'Instant clean cuts between intro, verdict & cards',
+  },
+  {
+    id: 'slide-in',
+    name: 'Slide-In',
+    description: 'Maps & end cards glide smoothly in from stage edges',
+  },
+  {
+    id: 'zoom-pulse',
+    name: 'Zoom-Pulse',
+    description: 'Dynamic scale entrance & rhythmic verdict zoom pulse',
+  },
+  {
+    id: 'fade-blur',
+    name: 'Fade-Blur',
+    description: 'Soft cinematic blur dissolve across scene transitions',
+  },
+  {
+    id: 'wipe-reveal',
+    name: 'Split Wipe',
+    description: 'Clean directional curtain sweep revealing new scenes',
+  },
+];
+
 // Core detailed country entries with custom flag emblems and verified total areas (CIA World Factbook / Wikipedia)
 const DETAILED_COUNTRIES: CountryRecord[] = [
   {

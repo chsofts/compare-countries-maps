@@ -1,5 +1,10 @@
 import { MusicMood, TtsVoiceName } from './audio-synth';
-import { MapVisualId, PourTransitionId } from './countries-data';
+import {
+  MapOverlayId,
+  MapVisualId,
+  PourTransitionId,
+  SceneTransitionId,
+} from './countries-data';
 import { CtaLanguageId } from './cta-config';
 import { CustomFrameColors } from './flag-color-extractor';
 import { TimelineKeyframeFractions } from './geo-slicer';
@@ -13,7 +18,9 @@ export interface ComparisonConfigSnapshot {
   creatorHandle: string;
   themeId: string;
   mapVisualId: MapVisualId;
+  mapOverlayId?: MapOverlayId;
   pourTransition: PourTransitionId;
+  sceneTransition?: SceneTransitionId;
   fillStyle: 'bands' | 'solid';
   durationSec: number;
   glowIntensity: number;
@@ -23,6 +30,7 @@ export interface ComparisonConfigSnapshot {
   exportResolution?: ExportResolutionId;
   showAreaTicker: boolean;
   showFactTicker: boolean;
+  showCapitalPins?: boolean;
   enableFactVoiceover: boolean;
   ttsVoice: TtsVoiceName;
   voiceoverVolume: number;
@@ -51,7 +59,9 @@ export function buildConfigSignature(cfg: ComparisonConfigSnapshot): string {
     cfg.creatorHandle.trim(),
     cfg.themeId,
     cfg.mapVisualId,
+    cfg.mapOverlayId ?? 'none',
     cfg.pourTransition,
+    cfg.sceneTransition ?? 'cut',
     cfg.fillStyle,
     cfg.durationSec,
     Number(cfg.glowIntensity.toFixed(1)),
@@ -61,6 +71,7 @@ export function buildConfigSignature(cfg: ComparisonConfigSnapshot): string {
     cfg.exportResolution ?? '1080p',
     cfg.showAreaTicker,
     cfg.showFactTicker,
+    cfg.showCapitalPins ?? false,
     cfg.enableFactVoiceover,
     cfg.ttsVoice,
     Number(cfg.voiceoverVolume.toFixed(2)),

@@ -1,8 +1,10 @@
 import {
   FlagSpec,
   MAP_VISUAL_THEMES,
+  MapOverlayId,
   MapVisualTheme,
   PourTransitionId,
+  SceneTransitionId,
   VideoThemeStyle,
 } from './countries-data';
 import { CtaLanguageId, getCtaLanguage } from './cta-config';
@@ -15,7 +17,9 @@ export interface RenderConfig {
   creatorHandle: string;
   theme: VideoThemeStyle;
   mapVisual?: MapVisualTheme;
+  mapOverlay?: MapOverlayId;
   pourTransition?: PourTransitionId;
+  sceneTransition?: SceneTransitionId;
   fillStyle: 'bands' | 'solid';
   glowIntensity: number; // 0.4 to 1.6
   includeEndCard: boolean;
@@ -23,6 +27,7 @@ export interface RenderConfig {
   ctaLanguage?: CtaLanguageId;
   showAreaTicker: boolean;
   showFactTicker: boolean;
+  showCapitalPins?: boolean;
   customFrameColors?: CustomFrameColors | null;
   annotations?: MapAnnotation[];
 }
@@ -645,6 +650,283 @@ function drawMapBackground(
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 }
 
+function drawMapOverlayTemplate(
+  ctx: CanvasRenderingContext2D,
+  overlayId: MapOverlayId,
+  isLight: boolean,
+  accentColor: string
+) {
+  if (!overlayId || overlayId === 'none') return;
+
+  const lineSoft = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(226, 232, 240, 0.11)';
+  const lineBold = isLight ? 'rgba(15, 23, 42, 0.28)' : 'rgba(226, 232, 240, 0.24)';
+
+  ctx.save();
+  if (overlayId === 'geo-graticule') {
+    ctx.strokeStyle = lineSoft;
+    ctx.lineWidth = 1.2;
+    for (let lat = 260; lat <= 1680; lat += 200) {
+      const isEquator = Math.abs(lat - 1060) < 20;
+      ctx.save();
+      if (isEquator) {
+        ctx.strokeStyle = accentColor;
+        ctx.globalAlpha = 0.25;
+        ctx.setLineDash([10, 8]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, lat);
+      ctx.quadraticCurveTo(CANVAS_W / 2, lat + (lat < 960 ? -42 : 42), CANVAS_W, lat);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (let lon = 140; lon <= 940; lon += 160) {
+      ctx.beginPath();
+      ctx.moveTo(lon, 0);
+      ctx.quadraticCurveTo(lon + (lon < 540 ? -48 : 48), CANVAS_H / 2, lon, CANVAS_H);
+      ctx.stroke();
+    }
+    const labels = ['60°N', '40°N', '20°N', '0° EQ', '20°S', '40°S', '60°S'];
+    ctx.font = '600 16px "JetBrains Mono", monospace';
+    ctx.fillStyle = lineBold;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    labels.forEach((lbl, idx) => {
+      const y = 260 + idx * 200;
+      if (y <= 1660) ctx.fillText(lbl, CANVAS_W - 28, y - 12);
+    });
+  } else if (overlayId === 'compass-cartography') {
+    // Classic neatline double border
+    ctx.strokeStyle = lineBold;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(26, 26, CANVAS_W - 52, CANVAS_H - 52);
+    ctx.strokeStyle = lineSoft;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(36, 36, CANVAS_W - 72, CANVAS_H - 72);
+
+    // 8-point Compass Rose bottom-right
+    const rx = CANVAS_W - 116;
+    const ry = CANVAS_H - 128;
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.strokeStyle = lineBold;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 40, 0, Math.PI * 2);
+    ctx.arc(0, 0, 28, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const len = i % 2 === 0 ? 52 : 34;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+      ctx.stroke();
+    }
+    // North pointer
+    ctx.fillStyle = accentColor;
+    ctx.globalAlpha = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -54);
+    ctx.lineTo(9, -12);
+    ctx.lineTo(-9, -12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = '700 15px Outfit, sans-serif';
+    ctx.fillStyle = lineBold;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', 0, -68);
+    ctx.fillText('S', 0, 68);
+    ctx.fillText('E', 66, 0);
+    ctx.fillText('W', -66, 0);
+    ctx.restore();
+
+    // Scale bar bottom-left
+    ctx.strokeStyle = lineBold;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(56, CANVAS_H - 86);
+    ctx.lineTo(236, CANVAS_H - 86);
+    ctx.moveTo(56, CANVAS_H - 94);
+    ctx.lineTo(56, CANVAS_H - 78);
+    ctx.moveTo(146, CANVAS_H - 94);
+    ctx.lineTo(146, CANVAS_H - 78);
+    ctx.moveTo(236, CANVAS_H - 94);
+    ctx.lineTo(236, CANVAS_H - 78);
+    ctx.stroke();
+    ctx.font = '600 14px "JetBrains Mono", monospace';
+    ctx.fillStyle = lineBold;
+    ctx.textAlign = 'left';
+    ctx.fillText('EQUAL-AREA SCALE', 56, CANVAS_H - 106);
+  } else if (overlayId === 'topo-shading') {
+    const peaks = [
+      { cx: 240, cy: 540, maxR: 440, phase: 0.5 },
+      { cx: 830, cy: 640, maxR: 500, phase: 1.8 },
+      { cx: 520, cy: 1080, maxR: 540, phase: 3.1 },
+      { cx: 260, cy: 1480, maxR: 420, phase: 4.4 },
+    ];
+    for (const peak of peaks) {
+      const hill = ctx.createRadialGradient(peak.cx, peak.cy, 20, peak.cx, peak.cy, peak.maxR);
+      hill.addColorStop(0, isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.05)');
+      hill.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = hill;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      for (let rIdx = 1; rIdx <= 7; rIdx++) {
+        const baseR = (peak.maxR / 7) * rIdx;
+        const isMajor = rIdx % 2 === 0;
+        ctx.strokeStyle = isMajor ? lineBold : lineSoft;
+        ctx.lineWidth = isMajor ? 1.6 : 1;
+        ctx.beginPath();
+        for (let s = 0; s <= 56; s++) {
+          const theta = (s / 56) * Math.PI * 2;
+          const wobble =
+            1 +
+            0.15 * Math.sin(theta * 2 + peak.phase + rIdx * 0.2) +
+            0.08 * Math.cos(theta * 3 - peak.phase);
+          const px = peak.cx + Math.cos(theta) * baseR * wobble;
+          const py = peak.cy + Math.sin(theta) * baseR * wobble * 1.12;
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+  } else if (overlayId === 'hud-crosshair') {
+    ctx.strokeStyle = accentColor;
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 3;
+    const len = 48;
+    const m = 34;
+    const corners: Array<[number, number, number, number]> = [
+      [m, m, 1, 1],
+      [CANVAS_W - m, m, -1, 1],
+      [m, CANVAS_H - m, 1, -1],
+      [CANVAS_W - m, CANVAS_H - m, -1, -1],
+    ];
+    for (const [cx, cy, dx, dy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + dy * len);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx + dx * len, cy);
+      ctx.stroke();
+    }
+    // Center dividing crosshair ticks
+    ctx.strokeStyle = lineBold;
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 1.5;
+    const midY = CANVAS_H * 0.56;
+    ctx.beginPath();
+    ctx.moveTo(CANVAS_W / 2 - 22, midY);
+    ctx.lineTo(CANVAS_W / 2 + 22, midY);
+    ctx.moveTo(CANVAS_W / 2, midY - 22);
+    ctx.lineTo(CANVAS_W / 2, midY + 22);
+    ctx.stroke();
+    // Side ruler ticks
+    for (let y = 320; y <= 1620; y += 80) {
+      const tickW = y % 160 === 0 ? 18 : 10;
+      ctx.beginPath();
+      ctx.moveTo(m, y);
+      ctx.lineTo(m + tickW, y);
+      ctx.moveTo(CANVAS_W - m, y);
+      ctx.lineTo(CANVAS_W - m - tickW, y);
+      ctx.stroke();
+    }
+  } else if (overlayId === 'orbital-radar') {
+    const cx = CANVAS_W / 2;
+    const cy = CANVAS_H * 0.54;
+    ctx.strokeStyle = lineSoft;
+    ctx.lineWidth = 1.4;
+    for (const r of [160, 310, 460, 620, 790]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    for (let deg = 0; deg < 360; deg += 30) {
+      const rad = (deg * Math.PI) / 180;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(rad) * 160, cy + Math.sin(rad) * 160);
+      ctx.lineTo(cx + Math.cos(rad) * 790, cy + Math.sin(rad) * 790);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawCapitalPin(
+  ctx: CanvasRenderingContext2D,
+  capital: { name: string; x: number; y: number },
+  timeSec: number,
+  accentColor: string,
+  isLight: boolean
+) {
+  ctx.save();
+  const pulse = 1 + 0.14 * Math.sin(timeSec * 4.2);
+
+  // Outer beacon ring
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(capital.x, capital.y, 17 * pulse, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // High-contrast pin core
+  ctx.globalAlpha = 1;
+  ctx.shadowColor = isLight ? 'rgba(15, 23, 42, 0.35)' : accentColor;
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = '#EF4444';
+  ctx.beginPath();
+  ctx.arc(capital.x, capital.y, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(capital.x, capital.y, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Compact capital name pill above or below pin
+  const tagText = `★ ${capital.name.toUpperCase()}`;
+  ctx.font = '700 18px Outfit, "Plus Jakarta Sans", system-ui, sans-serif';
+  const metrics = ctx.measureText(tagText);
+  const pillW = Math.min(280, metrics.width + 22);
+  const pillH = 30;
+  const pillX = Math.max(20, Math.min(CANVAS_W - pillW - 20, capital.x - pillW / 2));
+  const placeBelow = capital.y < 520;
+  const pillY = placeBelow ? capital.y + 22 : capital.y - 22 - pillH;
+
+  // Stem line
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(capital.x, placeBelow ? capital.y + 10 : capital.y - 10);
+  ctx.lineTo(
+    Math.max(pillX + 12, Math.min(pillX + pillW - 12, capital.x)),
+    placeBelow ? pillY : pillY + pillH
+  );
+  ctx.stroke();
+
+  ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.92)' : 'rgba(6, 10, 21, 0.92)';
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(pillX, pillY, pillW, pillH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#F8FAFC';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tagText, pillX + pillW / 2, pillY + pillH / 2 + 0.5, pillW - 14);
+  ctx.restore();
+}
+
 export function renderFrame(
   ctx: CanvasRenderingContext2D,
   scene: ComparisonScene,
@@ -654,7 +936,9 @@ export function renderFrame(
   const t = Math.max(0, Math.min(timeSec, scene.timeline.totalDuration));
   const { theme, glowIntensity } = config;
   const mapVisual = config.mapVisual ?? MAP_VISUAL_THEMES[0];
+  const mapOverlay: MapOverlayId = config.mapOverlay ?? 'none';
   const pourTransition: PourTransitionId = config.pourTransition ?? 'ribbon-stream';
+  const sceneTransition: SceneTransitionId = config.sceneTransition ?? 'cut';
   const customColors = config.customFrameColors?.enabled ? config.customFrameColors : null;
   const isLight = customColors
     ? (customColors.isLightBg ?? getHexLuminance(customColors.bgColor) > 0.45)
@@ -685,8 +969,9 @@ export function renderFrame(
   const glowScale = isLight ? 0.25 : 1;
   const { timeline } = scene;
 
-  // 1. Selected Map Visual Background (or custom flag-extracted canvas style)
+  // 1. Selected Map Visual Background + Overlay Template
   drawMapBackground(ctx, mapVisual, theme, customColors);
+  drawMapOverlayTemplate(ctx, mapOverlay, isLight, accentColor);
 
   // Check if we are in the extra-duration Comment CTA segment
   if (
@@ -697,9 +982,23 @@ export function renderFrame(
     const ctaSpec = getCtaLanguage(config.ctaLanguage);
     const ctaT = t - timeline.ctaStart;
     const enterAlpha = Math.min(1, ctaT / 0.35);
-    const popScale = 0.92 + 0.08 * easeOutBack(Math.min(1, ctaT / 0.42));
+    const transP = easeInOutCubic(Math.min(1, ctaT / 0.45));
+    const popScale =
+      sceneTransition === 'zoom-pulse'
+        ? 0.78 + 0.22 * easeOutBack(Math.min(1, ctaT / 0.48))
+        : 0.92 + 0.08 * easeOutBack(Math.min(1, ctaT / 0.42));
 
     ctx.save();
+    if (sceneTransition === 'wipe-reveal' && transP < 1) {
+      ctx.beginPath();
+      ctx.rect(0, 0, CANVAS_W, CANVAS_H * transP);
+      ctx.clip();
+    }
+    if (sceneTransition === 'fade-blur' && transP < 1 && 'filter' in ctx) {
+      const blurPx = (1 - transP) * 14;
+      if (blurPx > 0.2) ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
+    }
+
     ctx.fillStyle = `rgba(4, 7, 15, ${0.95 * enterAlpha})`;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
@@ -719,6 +1018,9 @@ export function renderFrame(
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
     ctx.globalAlpha = enterAlpha;
+    if (sceneTransition === 'slide-in' && transP < 1) {
+      ctx.translate((1 - transP) * 480, 0);
+    }
     ctx.translate(CANVAS_W / 2, CANVAS_H * 0.47);
     ctx.scale(popScale, popScale);
     ctx.translate(-CANVAS_W / 2, -CANVAS_H * 0.47);
@@ -860,12 +1162,33 @@ export function renderFrame(
 
   // Check if we are in the creator end card
   if (config.includeEndCard && t >= timeline.endCardStart) {
-    const endAlpha = Math.min(1, (t - timeline.endCardStart) / 0.45);
+    const endT = t - timeline.endCardStart;
+    const endAlpha = Math.min(1, endT / 0.45);
+    const transP = easeInOutCubic(Math.min(1, endT / 0.45));
+
     ctx.save();
+    if (sceneTransition === 'wipe-reveal' && transP < 1) {
+      ctx.beginPath();
+      ctx.rect(0, 0, CANVAS_W * transP, CANVAS_H);
+      ctx.clip();
+    }
+    if (sceneTransition === 'fade-blur' && transP < 1 && 'filter' in ctx) {
+      const blurPx = (1 - transP) * 14;
+      if (blurPx > 0.2) ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
+    }
+
     ctx.fillStyle = `rgba(4, 6, 12, ${0.96 * endAlpha})`;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
     ctx.globalAlpha = endAlpha;
+    if (sceneTransition === 'slide-in' && transP < 1) {
+      ctx.translate(0, (1 - transP) * 280);
+    } else if (sceneTransition === 'zoom-pulse' && transP < 1) {
+      const zScale = 0.8 + 0.2 * easeOutBack(Math.min(1, endT / 0.45));
+      ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+      ctx.scale(zScale, zScale);
+      ctx.translate(-CANVAS_W / 2, -CANVAS_H / 2);
+    }
     const handleText = config.creatorHandle.trim() || '@geopourstudio';
 
     // Centered search-bar end card matching reference video
@@ -1033,8 +1356,51 @@ export function renderFrame(
   }
   ctx.restore();
 
+  // Compute Scene Motion Transition state for main map stage
+  const introP = Math.min(1, t / 0.55);
+  const introEase = easeInOutCubic(introP);
+  const verdictPulse =
+    sceneTransition === 'zoom-pulse' &&
+    t >= timeline.verdictStart &&
+    t < timeline.verdictStart + 0.48
+      ? 1 + 0.032 * Math.sin(((t - timeline.verdictStart) / 0.48) * Math.PI)
+      : 1;
+  const targetSlideX = sceneTransition === 'slide-in' ? -240 * (1 - introEase) : 0;
+  const sourceSlideX = sceneTransition === 'slide-in' ? 240 * (1 - introEase) : 0;
+
+  ctx.save();
+  if (sceneTransition === 'wipe-reveal' && introEase < 1) {
+    const halfW = (CANVAS_W / 2) * introEase;
+    ctx.beginPath();
+    ctx.rect(CANVAS_W / 2 - halfW, 0, halfW * 2, CANVAS_H);
+    ctx.clip();
+  }
+  if (sceneTransition === 'fade-blur' && 'filter' in ctx) {
+    const introBlur = introP < 1 ? (1 - introEase) * 11 : 0;
+    const verdictBlur =
+      t >= timeline.verdictStart && t < timeline.verdictStart + 0.28
+        ? Math.sin(((t - timeline.verdictStart) / 0.28) * Math.PI) * 3.5
+        : 0;
+    const totalBlur = Math.max(introBlur, verdictBlur);
+    if (totalBlur > 0.2) ctx.filter = `blur(${totalBlur.toFixed(1)}px)`;
+    if (introP < 1) ctx.globalAlpha = Math.min(1, introP * 1.35);
+  } else if (sceneTransition === 'zoom-pulse') {
+    const zScale =
+      (introP < 1 ? 0.84 + 0.16 * easeOutBack(introP) : 1) * verdictPulse;
+    if (Math.abs(zScale - 1) > 0.001) {
+      ctx.translate(CANVAS_W / 2, CANVAS_H * 0.52);
+      ctx.scale(zScale, zScale);
+      ctx.translate(-CANVAS_W / 2, -CANVAS_H * 0.52);
+    }
+    if (introP < 1) ctx.globalAlpha = Math.min(1, introP * 1.4);
+  } else if (sceneTransition === 'slide-in' && introP < 1) {
+    ctx.globalAlpha = Math.min(1, introP * 1.4);
+  }
+
   // 3. Draw Target Country (Left)
   const targetPath = new Path2D(scene.target.pathStr);
+  ctx.save();
+  if (targetSlideX !== 0) ctx.translate(targetSlideX, 0);
   ctx.save();
   ctx.clip(targetPath);
 
@@ -1177,9 +1543,12 @@ export function renderFrame(
   ctx.lineWidth = 3.2 * (isFullFlash > 1 ? 1.25 : 1);
   ctx.stroke(targetPath);
   ctx.restore();
+  ctx.restore(); // end Target slide transform
 
   // 4. Draw Source Country (Right)
   const sourcePath = new Path2D(scene.source.pathStr);
+  ctx.save();
+  if (sourceSlideX !== 0) ctx.translate(sourceSlideX, 0);
   ctx.save();
   ctx.clip(sourcePath);
 
@@ -1226,6 +1595,7 @@ export function renderFrame(
   ctx.lineWidth = 2.4;
   ctx.stroke(sourcePath);
   ctx.restore();
+  ctx.restore(); // end Source slide transform
 
   // 5. Draw Flying Transition Elements arcing from Source directly onto Target's exact interior tiles
   if (activeFlyingTiles.length > 0 && scene.targetTiles.length > 0) {
@@ -1346,6 +1716,24 @@ export function renderFrame(
     ctx.stroke();
     ctx.restore();
   }
+
+  // 6a. Capital / Seat of Government Pins on both maps (optional toggle)
+  if (config.showCapitalPins) {
+    if (scene.target.capital) {
+      ctx.save();
+      if (targetSlideX !== 0) ctx.translate(targetSlideX, 0);
+      drawCapitalPin(ctx, scene.target.capital, t, targetOutlineColor, isLight);
+      ctx.restore();
+    }
+    if (scene.source.capital) {
+      ctx.save();
+      if (sourceSlideX !== 0) ctx.translate(sourceSlideX, 0);
+      drawCapitalPin(ctx, scene.source.capital, t, accentColor, isLight);
+      ctx.restore();
+    }
+  }
+
+  ctx.restore(); // end main map stage scene transition transform
 
   // 6b. Custom Drawing, Pin Markers & Text Region Annotations
   if (config.annotations && config.annotations.length > 0) {

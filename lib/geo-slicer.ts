@@ -2,6 +2,7 @@ import { geoAzimuthalEqualArea, geoArea, geoCentroid, geoDistance, geoPath, type
 import * as topojson from 'topojson-client';
 import countriesAtlas from 'world-atlas/countries-50m.json';
 import { CountryRecord, ComparisonMatch, findComparisonCountry } from './countries-data';
+import { CAPITALS_BY_COUNTRY } from './capitals-data';
 import provincesDataRaw from './provinces-data.json';
 
 interface ProvincePoint {
@@ -55,6 +56,7 @@ export interface ProjectedCountry {
   pathStr: string;
   bounds: { x: number; y: number; w: number; h: number };
   center: { x: number; y: number };
+  capital?: { name: string; x: number; y: number } | null;
 }
 
 export interface TimelineKeyframeFractions {
@@ -811,18 +813,43 @@ export function buildComparisonScene(
     }
   }
 
+  const projectCapitalPin = (
+    countryId: string,
+    proj: GeoProjection,
+    bounds: { x: number; y: number; w: number; h: number }
+  ) => {
+    const cap = CAPITALS_BY_COUNTRY[countryId];
+    if (!cap) return null;
+    const pt = proj([cap.lng, cap.lat]);
+    if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return null;
+    if (
+      pt[0] < bounds.x - 24 ||
+      pt[0] > bounds.x + bounds.w + 24 ||
+      pt[1] < bounds.y - 24 ||
+      pt[1] > bounds.y + bounds.h + 24
+    ) {
+      return null;
+    }
+    return { name: cap.name, x: pt[0], y: pt[1] };
+  };
+
+  const sourceCapital = projectCapitalPin(sourceRecord.id, sourceProj, sBounds);
+  const targetCapital = projectCapitalPin(targetRecord.id, targetProj, tBounds);
+
   return {
     source: {
       record: sourceRecord,
       pathStr: sourcePathStr,
       bounds: sBounds,
       center: { x: sBounds.x + sBounds.w / 2, y: sBounds.y + sBounds.h / 2 },
+      capital: sourceCapital,
     },
     target: {
       record: targetRecord,
       pathStr: targetPathStr,
       bounds: tBounds,
       center: { x: tBounds.x + tBounds.w / 2, y: tBounds.y + tBounds.h / 2 },
+      capital: targetCapital,
     },
     sourceTiles,
     targetTiles,
