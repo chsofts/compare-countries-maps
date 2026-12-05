@@ -125,6 +125,89 @@ export const VIDEO_THEMES: VideoThemeStyle[] = [
   },
 ];
 
+export type MapVisualId =
+  | 'dark-grid'
+  | 'satellite'
+  | 'minimalist'
+  | 'political'
+  | 'topographic';
+
+export interface MapVisualTheme {
+  id: MapVisualId;
+  name: string;
+  description: string;
+  isLight: boolean;
+  swatchTop: string;
+  swatchBottom: string;
+  swatchLine: string;
+  targetInteriorColor: string;
+  targetDotColor: string;
+  sourceEmptyColor: string;
+}
+
+export const MAP_VISUAL_THEMES: MapVisualTheme[] = [
+  {
+    id: 'dark-grid',
+    name: 'Studio Grid',
+    description: 'Deep obsidian coordinate grid & glowing neon outlines',
+    isLight: false,
+    swatchTop: '#060A15',
+    swatchBottom: '#0B1224',
+    swatchLine: '#38BDF8',
+    targetInteriorColor: '#090E1A',
+    targetDotColor: 'rgba(148, 163, 184, 0.22)',
+    sourceEmptyColor: '#080C17',
+  },
+  {
+    id: 'satellite',
+    name: 'Satellite',
+    description: 'Orbital deep-ocean night imagery, starfield & lat/lon arcs',
+    isLight: false,
+    swatchTop: '#030916',
+    swatchBottom: '#0B2340',
+    swatchLine: '#38BDF8',
+    targetInteriorColor: '#071526',
+    targetDotColor: 'rgba(56, 189, 248, 0.20)',
+    sourceEmptyColor: '#061120',
+  },
+  {
+    id: 'minimalist',
+    name: 'Minimalist',
+    description: 'Clean warm-alabaster editorial paper with crisp dark ink',
+    isLight: true,
+    swatchTop: '#F5F3EE',
+    swatchBottom: '#E7E2D8',
+    swatchLine: '#0F172A',
+    targetInteriorColor: '#E5E0D6',
+    targetDotColor: 'rgba(15, 23, 42, 0.16)',
+    sourceEmptyColor: '#DDD7CB',
+  },
+  {
+    id: 'political',
+    name: 'Political',
+    description: 'Cartographic atlas ocean graticule, neatline & compass rose',
+    isLight: false,
+    swatchTop: '#0A1C34',
+    swatchBottom: '#112E4F',
+    swatchLine: '#F5C518',
+    targetInteriorColor: '#122B4A',
+    targetDotColor: 'rgba(226, 232, 240, 0.20)',
+    sourceEmptyColor: '#0D213B',
+  },
+  {
+    id: 'topographic',
+    name: 'Topographic',
+    description: 'Alpine terrain contours & elevation isolines across relief',
+    isLight: false,
+    swatchTop: '#091510',
+    swatchBottom: '#10261E',
+    swatchLine: '#34D399',
+    targetInteriorColor: '#0C1D17',
+    targetDotColor: 'rgba(52, 211, 153, 0.22)',
+    sourceEmptyColor: '#0A1813',
+  },
+];
+
 // Core detailed country entries with custom flag emblems and verified total areas (CIA World Factbook / Wikipedia)
 const DETAILED_COUNTRIES: CountryRecord[] = [
   {

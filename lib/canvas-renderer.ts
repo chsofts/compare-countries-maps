@@ -1,10 +1,11 @@
-import { FlagSpec, VideoThemeStyle } from './countries-data';
+import { FlagSpec, MAP_VISUAL_THEMES, MapVisualTheme, VideoThemeStyle } from './countries-data';
 import { CANVAS_H, CANVAS_W, ComparisonScene, MapTile } from './geo-slicer';
 
 export interface RenderConfig {
   customTitle: string;
   creatorHandle: string;
   theme: VideoThemeStyle;
+  mapVisual?: MapVisualTheme;
   fillStyle: 'bands' | 'solid';
   glowIntensity: number; // 0.4 to 1.6
   includeEndCard: boolean;
@@ -296,35 +297,265 @@ function drawOutlinedBox(
   ctx.restore();
 }
 
-export function renderFrame(
+const LIGHT_BG_COLOR_MAP: Record<string, string> = {
+  '#F5C518': '#B45309',
+  '#FBBF24': '#B45309',
+  '#FB7185': '#BE123C',
+  '#A3E635': '#3F6212',
+  '#FB923C': '#C2410C',
+  '#00E5FF': '#0284C7',
+  '#10B981': '#047857',
+  '#38BDF8': '#0369A1',
+  '#C084FC': '#7E22CE',
+  '#2DD4BF': '#0F766E',
+  '#22C55E': '#15803D',
+  '#34D399': '#047857',
+  '#FACC15': '#A16207',
+  '#4ADE80': '#15803D',
+};
+
+function adaptColorForSurface(hex: string, isLight: boolean): string {
+  if (!isLight) return hex;
+  return LIGHT_BG_COLOR_MAP[hex.toUpperCase()] ?? hex;
+}
+
+function drawMapBackground(
   ctx: CanvasRenderingContext2D,
-  scene: ComparisonScene,
-  timeSec: number,
-  config: RenderConfig
+  mapVisual: MapVisualTheme,
+  theme: VideoThemeStyle
 ) {
-  const t = Math.max(0, Math.min(timeSec, scene.timeline.totalDuration));
-  const { theme, glowIntensity } = config;
-  const { timeline } = scene;
+  if (mapVisual.id === 'satellite') {
+    const sky = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    sky.addColorStop(0, '#020814');
+    sky.addColorStop(0.45, '#071B33');
+    sky.addColorStop(1, '#030B18');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-  // 1. Background + faint square grid
-  ctx.fillStyle = theme.bgColor;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    // Subtle atmospheric orbital glow around comparison stage
+    const glow = ctx.createRadialGradient(
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.54,
+      100,
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.54,
+      860
+    );
+    glow.addColorStop(0, 'rgba(14, 116, 144, 0.22)');
+    glow.addColorStop(0.6, 'rgba(30, 58, 138, 0.1)');
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-  ctx.strokeStyle = theme.gridColor;
-  ctx.lineWidth = 1;
-  const gridStep = 54;
-  ctx.beginPath();
-  for (let gx = 0; gx <= CANVAS_W; gx += gridStep) {
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, CANVAS_H);
+    // Deterministic orbital stars
+    ctx.save();
+    for (let i = 0; i < 90; i++) {
+      const sx = ((i * 7919 + 104729) % 1040) + 20;
+      const sy = ((i * 6271 + 48611) % 1860) + 30;
+      const r = (i % 4 === 0 ? 2.0 : 1.1);
+      ctx.fillStyle = `rgba(224, 242, 254, ${0.14 + (i % 5) * 0.08})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Curved orbital latitude & longitude graticules
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.085)';
+    ctx.lineWidth = 1.2;
+    for (let lat = 260; lat <= 1680; lat += 220) {
+      ctx.beginPath();
+      ctx.moveTo(0, lat);
+      ctx.quadraticCurveTo(CANVAS_W / 2, lat + (lat < 960 ? -38 : 38), CANVAS_W, lat);
+      ctx.stroke();
+    }
+    for (let lon = 140; lon <= 940; lon += 200) {
+      ctx.beginPath();
+      ctx.moveTo(lon, 0);
+      ctx.quadraticCurveTo(lon + (lon < 540 ? -42 : 42), CANVAS_H / 2, lon, CANVAS_H);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (mapVisual.id === 'minimalist') {
+    const paper = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    paper.addColorStop(0, '#F7F5F0');
+    paper.addColorStop(1, '#EAE5DB');
+    ctx.fillStyle = paper;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    // Clean editorial center lift
+    const lift = ctx.createRadialGradient(
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.52,
+      120,
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.52,
+      900
+    );
+    lift.addColorStop(0, 'rgba(255, 255, 255, 0.6)');
+    lift.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = lift;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    // Minimalist hairline frame & corner ticks
+    ctx.save();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.11)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(32, 32, CANVAS_W - 64, CANVAS_H - 64);
+
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.lineWidth = 2;
+    const tLen = 18;
+    const corners: Array<[number, number, number, number]> = [
+      [32, 32, 1, 1],
+      [CANVAS_W - 32, 32, -1, 1],
+      [32, CANVAS_H - 32, 1, -1],
+      [CANVAS_W - 32, CANVAS_H - 32, -1, -1],
+    ];
+    for (const [cx, cy, dx, dy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + dy * tLen);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx + dx * tLen, cy);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  } else if (mapVisual.id === 'political') {
+    const atlas = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    atlas.addColorStop(0, '#091A30');
+    atlas.addColorStop(0.5, '#0F2948');
+    atlas.addColorStop(1, '#081629');
+    ctx.fillStyle = atlas;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    // Atlas latitude/longitude graticule
+    ctx.save();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = 120; gx < CANVAS_W; gx += 168) {
+      ctx.moveTo(gx, 44);
+      ctx.lineTo(gx, CANVAS_H - 44);
+    }
+    for (let gy = 140; gy < CANVAS_H; gy += 190) {
+      ctx.moveTo(44, gy);
+      ctx.lineTo(CANVAS_W - 44, gy);
+    }
+    ctx.stroke();
+
+    // Subtle latitude annotations along right margin
+    const latLabels = ['60°N', '40°N', '20°N', '0° EQ', '20°S', '40°S', '60°S'];
+    ctx.font = '600 16px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.24)';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < latLabels.length; i++) {
+      const gy = 330 + i * 190;
+      if (gy < CANVAS_H - 120) {
+        ctx.fillText(latLabels[i], CANVAS_W - 56, gy);
+      }
+    }
+
+    // Classic double cartographic neatline border
+    ctx.strokeStyle = 'rgba(245, 197, 24, 0.24)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(28, 28, CANVAS_W - 56, CANVAS_H - 56);
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(38, 38, CANVAS_W - 76, CANVAS_H - 76);
+
+    // Minimalist compass rose in bottom-right corner
+    const rx = CANVAS_W - 96;
+    const ry = CANVAS_H - 96;
+    ctx.translate(rx, ry);
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, -34);
+    ctx.lineTo(0, 34);
+    ctx.moveTo(-34, 0);
+    ctx.lineTo(34, 0);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(245, 197, 24, 0.45)';
+    ctx.beginPath();
+    ctx.moveTo(0, -34);
+    ctx.lineTo(6, -8);
+    ctx.lineTo(-6, -8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else if (mapVisual.id === 'topographic') {
+    const topo = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    topo.addColorStop(0, '#07130E');
+    topo.addColorStop(0.55, '#0D211A');
+    topo.addColorStop(1, '#06100C');
+    ctx.fillStyle = topo;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    // Deterministic multi-peak elevation isolines
+    const peaks = [
+      { cx: 210, cy: 480, maxR: 460, phase: 0.4 },
+      { cx: 880, cy: 620, maxR: 520, phase: 1.9 },
+      { cx: 520, cy: 1020, maxR: 580, phase: 3.1 },
+      { cx: 190, cy: 1460, maxR: 440, phase: 4.5 },
+      { cx: 890, cy: 1480, maxR: 490, phase: 2.3 },
+    ];
+
+    ctx.save();
+    for (const peak of peaks) {
+      const rings = 9;
+      for (let rIdx = 1; rIdx <= rings; rIdx++) {
+        const baseR = (peak.maxR / rings) * rIdx;
+        const isIndexContour = rIdx % 3 === 0;
+        ctx.strokeStyle = isIndexContour
+          ? 'rgba(52, 211, 153, 0.145)'
+          : 'rgba(52, 211, 153, 0.065)';
+        ctx.lineWidth = isIndexContour ? 1.8 : 1.0;
+
+        ctx.beginPath();
+        const steps = 64;
+        for (let s = 0; s <= steps; s++) {
+          const theta = (s / steps) * Math.PI * 2;
+          const wobble =
+            1 +
+            0.16 * Math.sin(theta * 2 + peak.phase + rIdx * 0.18) +
+            0.09 * Math.cos(theta * 3 - peak.phase) +
+            0.05 * Math.sin(theta * 5 + rIdx * 0.25);
+          const rad = baseR * wobble;
+          const px = peak.cx + Math.cos(theta) * rad;
+          const py = peak.cy + Math.sin(theta) * rad * 1.15;
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  } else {
+    // Classic Studio Grid
+    ctx.fillStyle = theme.bgColor;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    ctx.strokeStyle = theme.gridColor;
+    ctx.lineWidth = 1;
+    const gridStep = 54;
+    ctx.beginPath();
+    for (let gx = 0; gx <= CANVAS_W; gx += gridStep) {
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, CANVAS_H);
+    }
+    for (let gy = 0; gy <= CANVAS_H; gy += gridStep) {
+      ctx.moveTo(0, gy);
+      ctx.lineTo(CANVAS_W, gy);
+    }
+    ctx.stroke();
   }
-  for (let gy = 0; gy <= CANVAS_H; gy += gridStep) {
-    ctx.moveTo(0, gy);
-    ctx.lineTo(CANVAS_W, gy);
-  }
-  ctx.stroke();
 
-  // Subtle corner vignette
+  // Subtle corner vignette for dark visual themes
   const vig = ctx.createRadialGradient(
     CANVAS_W * 0.5,
     CANVAS_H * 0.52,
@@ -337,6 +568,29 @@ export function renderFrame(
   vig.addColorStop(1, 'rgba(0,0,0,0.45)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+}
+
+export function renderFrame(
+  ctx: CanvasRenderingContext2D,
+  scene: ComparisonScene,
+  timeSec: number,
+  config: RenderConfig
+) {
+  const t = Math.max(0, Math.min(timeSec, scene.timeline.totalDuration));
+  const { theme, glowIntensity } = config;
+  const mapVisual = config.mapVisual ?? MAP_VISUAL_THEMES[0];
+  const isLight = mapVisual.isLight;
+  const titleColor = isLight ? '#0F172A' : theme.titleColor;
+  const subLabelColor = isLight ? '#334155' : theme.subLabelColor;
+  const accentColor = adaptColorForSurface(theme.accentColor, isLight);
+  const targetOutlineColor = adaptColorForSurface(theme.targetGlowColor, isLight);
+  const sourceOutlineColor = isLight ? '#1E293B' : theme.sourceGlowColor;
+  const leftoverColor = adaptColorForSurface(theme.leftoverGlowColor, isLight);
+  const glowScale = isLight ? 0.25 : 1;
+  const { timeline } = scene;
+
+  // 1. Selected Map Visual Background
+  drawMapBackground(ctx, mapVisual, theme);
 
   // Check if we are in the creator end card
   if (config.includeEndCard && t >= timeline.endCardStart) {
@@ -423,7 +677,7 @@ export function renderFrame(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.font = '700 56px Outfit, system-ui, sans-serif';
-  ctx.fillStyle = theme.titleColor;
+  ctx.fillStyle = titleColor;
 
   const defaultQuestion = `Does ${scene.source.record.name} fit inside ${scene.target.record.name}?`;
   const titleText = config.customTitle.trim() || defaultQuestion;
@@ -436,19 +690,19 @@ export function renderFrame(
 
   if (t < timeline.hookEnd) {
     ctx.font = '700 34px Outfit, system-ui, sans-serif';
-    ctx.fillStyle = theme.accentColor;
+    ctx.fillStyle = accentColor;
     ctx.fillText('REAL SIZE', CANVAS_W / 2, hudStartY + 12);
   } else {
     // Target Name
     ctx.font = '700 30px Outfit, system-ui, sans-serif';
-    ctx.fillStyle = theme.accentColor;
+    ctx.fillStyle = accentColor;
     ctx.fillText(scene.target.record.name.toUpperCase(), CANVAS_W / 2, hudStartY);
 
     // Huge Percentage Counter
     ctx.font = '800 84px Outfit, system-ui, sans-serif';
-    ctx.fillStyle = theme.accentColor;
-    ctx.shadowColor = `${theme.accentColor}55`;
-    ctx.shadowBlur = 18 * glowIntensity;
+    ctx.fillStyle = accentColor;
+    ctx.shadowColor = isLight ? 'rgba(15, 23, 42, 0.14)' : `${accentColor}55`;
+    ctx.shadowBlur = 18 * glowIntensity * glowScale;
     ctx.fillText(`${currentPct}% FULL`, CANVAS_W / 2, hudStartY + 38);
     ctx.shadowBlur = 0;
 
@@ -475,7 +729,7 @@ export function renderFrame(
       );
     } else if (t >= timeline.pourStart && t < timeline.pourEnd && activeRegionLabel) {
       ctx.font = '700 32px Outfit, system-ui, sans-serif';
-      ctx.fillStyle = theme.subLabelColor;
+      ctx.fillStyle = subLabelColor;
       ctx.fillText(`+ ${activeRegionLabel}`, CANVAS_W / 2, boxY - 16, CANVAS_W - 120);
     } else if (t >= timeline.verdictStart && t < timeline.punchlineStart) {
       const pop = Math.min(1, (t - timeline.verdictStart) / 0.22);
@@ -518,11 +772,11 @@ export function renderFrame(
   ctx.save();
   ctx.clip(targetPath);
 
-  // Interior dark fill + fine dot matrix
-  ctx.fillStyle = '#090E1A';
+  // Interior fill + fine dot matrix adapted to map visual theme
+  ctx.fillStyle = mapVisual.targetInteriorColor;
   ctx.fillRect(scene.target.bounds.x - 4, scene.target.bounds.y - 4, scene.target.bounds.w + 8, scene.target.bounds.h + 8);
 
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+  ctx.fillStyle = mapVisual.targetDotColor;
   const dotStep = 13;
   for (let dy = scene.target.bounds.y; dy < scene.target.bounds.y + scene.target.bounds.h; dy += dotStep) {
     for (let dx = scene.target.bounds.x; dx < scene.target.bounds.x + scene.target.bounds.w; dx += dotStep) {
@@ -612,9 +866,9 @@ export function renderFrame(
     !scene.doesFit && t >= timeline.pourEnd && t < timeline.pourEnd + 0.65
       ? 1 + 0.8 * Math.sin(((t - timeline.pourEnd) / 0.65) * Math.PI)
       : 1;
-  ctx.shadowColor = theme.targetGlowColor;
-  ctx.shadowBlur = 20 * glowIntensity * isFullFlash;
-  ctx.strokeStyle = theme.targetGlowColor;
+  ctx.shadowColor = targetOutlineColor;
+  ctx.shadowBlur = 20 * glowIntensity * glowScale * isFullFlash;
+  ctx.strokeStyle = targetOutlineColor;
   ctx.lineWidth = 3.2 * (isFullFlash > 1 ? 1.25 : 1);
   ctx.stroke(targetPath);
   ctx.restore();
@@ -624,18 +878,18 @@ export function renderFrame(
   ctx.save();
   ctx.clip(sourcePath);
 
-  // Dark emptied interior base
-  ctx.fillStyle = '#080C17';
+  // Emptied interior base adapted to map visual theme
+  ctx.fillStyle = mapVisual.sourceEmptyColor;
   ctx.fillRect(scene.source.bounds.x - 4, scene.source.bounds.y - 4, scene.source.bounds.w + 8, scene.source.bounds.h + 8);
 
   // Draw full flag inside Source
   drawFullFlagInBounds(ctx, scene.source.record.flag, scene.source.bounds);
 
-  // Punchline leftover emerald glow overlay (only on unpoured leftover!)
+  // Punchline leftover glow overlay (only on unpoured leftover!)
   const isPunchlineActive = !scene.doesFit && t >= timeline.punchlineStart;
   if (isPunchlineActive) {
     const reveal = Math.min(1, (t - timeline.punchlineStart) / 0.35);
-    ctx.fillStyle = theme.leftoverGlowColor;
+    ctx.fillStyle = leftoverColor;
     ctx.globalAlpha = 0.65 * reveal;
     ctx.fillRect(scene.source.bounds.x - 2, scene.source.bounds.y - 2, scene.source.bounds.w + 4, scene.source.bounds.h + 4);
     ctx.globalAlpha = 1;
@@ -646,10 +900,13 @@ export function renderFrame(
     const tile = scene.sourceTiles[i];
     if (t >= tile.pourStartSec) {
       const drainAlpha = Math.min(1, (t - tile.pourStartSec) / 0.12);
-      ctx.fillStyle = `rgba(8, 12, 23, ${drainAlpha})`;
+      ctx.save();
+      ctx.globalAlpha = drainAlpha;
+      ctx.fillStyle = mapVisual.sourceEmptyColor;
       ctx.fillRect(tile.x - 0.5, tile.y - 0.5, tile.w + 1.2, tile.h + 1.2);
+      ctx.restore();
     } else if (activeRegionIndex >= 0 && tile.regionIndex === activeRegionIndex) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.16)';
       ctx.fillRect(tile.x, tile.y, tile.w + 0.5, tile.h + 0.5);
     }
   }
@@ -658,9 +915,9 @@ export function renderFrame(
 
   // Source thin glowing outline
   ctx.save();
-  ctx.shadowColor = theme.sourceGlowColor;
-  ctx.shadowBlur = 10 * glowIntensity;
-  ctx.strokeStyle = theme.sourceGlowColor;
+  ctx.shadowColor = sourceOutlineColor;
+  ctx.shadowBlur = 10 * glowIntensity * glowScale;
+  ctx.strokeStyle = sourceOutlineColor;
   ctx.lineWidth = 2.4;
   ctx.stroke(sourcePath);
   ctx.restore();
@@ -887,7 +1144,7 @@ export function renderFrame(
   if (handle) {
     ctx.save();
     ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.55)';
+    ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.55)' : 'rgba(241, 245, 249, 0.55)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     ctx.fillText(handle, 64, CANVAS_H - 42);

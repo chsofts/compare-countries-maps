@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import {
   COUNTRIES,
+  MAP_VISUAL_THEMES,
+  MapVisualId,
   PRESET_PAIRS,
   VIDEO_THEMES,
   getCountryById,
@@ -54,6 +56,7 @@ interface SavedProject {
   customTitle: string;
   creatorHandle: string;
   themeId: string;
+  mapVisualId?: MapVisualId;
   fillStyle: 'bands' | 'solid';
   durationSec: number;
   glowIntensity: number;
@@ -87,6 +90,7 @@ export default function MapFitStudio() {
   const [customTitle, setCustomTitle] = useState<string>('');
   const [creatorHandle, setCreatorHandle] = useState<string>('@geopourstudio');
   const [themeId, setThemeId] = useState<string>(VIDEO_THEMES[0].id);
+  const [mapVisualId, setMapVisualId] = useState<MapVisualId>('dark-grid');
   const [fillStyle, setFillStyle] = useState<'bands' | 'solid'>('bands');
   const [durationSec, setDurationSec] = useState<number>(25);
   const [glowIntensity, setGlowIntensity] = useState<number>(1.0);
@@ -153,12 +157,17 @@ export default function MapFitStudio() {
     () => VIDEO_THEMES.find((t) => t.id === themeId) ?? VIDEO_THEMES[0],
     [themeId]
   );
+  const activeMapVisual = useMemo(
+    () => MAP_VISUAL_THEMES.find((m) => m.id === mapVisualId) ?? MAP_VISUAL_THEMES[0],
+    [mapVisualId]
+  );
 
   const renderConfig: RenderConfig = useMemo(
     () => ({
       customTitle,
       creatorHandle,
       theme: activeTheme,
+      mapVisual: activeMapVisual,
       fillStyle,
       glowIntensity,
       includeEndCard,
@@ -169,6 +178,7 @@ export default function MapFitStudio() {
       customTitle,
       creatorHandle,
       activeTheme,
+      activeMapVisual,
       fillStyle,
       glowIntensity,
       includeEndCard,
@@ -496,6 +506,7 @@ export default function MapFitStudio() {
       customTitle,
       creatorHandle,
       themeId,
+      mapVisualId,
       fillStyle,
       durationSec,
       glowIntensity,
@@ -526,6 +537,7 @@ export default function MapFitStudio() {
     setCustomTitle(proj.customTitle);
     setCreatorHandle(proj.creatorHandle);
     setThemeId(proj.themeId);
+    setMapVisualId(proj.mapVisualId ?? 'dark-grid');
     setFillStyle(proj.fillStyle);
     setDurationSec(proj.durationSec);
     setGlowIntensity(proj.glowIntensity);
@@ -887,6 +899,53 @@ export default function MapFitStudio() {
                   placeholder="@geopourstudio"
                   className="w-full px-3 py-2 bg-[#0B101C] border border-slate-700/80 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
                 />
+              </div>
+            </div>
+
+            {/* Map Visual Background Theme */}
+            <div className="border-t border-slate-800/80 pt-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-slate-200">
+                  Map Visual Theme
+                </h2>
+                <span className="text-[11px] text-slate-400">{activeMapVisual.name}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {MAP_VISUAL_THEMES.map((mv) => {
+                  const selected = mv.id === mapVisualId;
+                  return (
+                    <button
+                      key={mv.id}
+                      type="button"
+                      onClick={() => setMapVisualId(mv.id)}
+                      className={`px-2.5 py-2 rounded-lg border flex items-center gap-2.5 text-left transition-colors ${
+                        selected
+                          ? 'bg-slate-800/75 border-cyan-400/70'
+                          : 'bg-[#0B101C] border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <span
+                        className="w-7 h-7 rounded-md border border-white/15 shrink-0 relative overflow-hidden"
+                        style={{
+                          background: `linear-gradient(155deg, ${mv.swatchTop}, ${mv.swatchBottom})`,
+                        }}
+                      >
+                        <span
+                          className="absolute inset-x-1 bottom-1.5 h-0.5 rounded-full opacity-80"
+                          style={{ backgroundColor: mv.swatchLine }}
+                        />
+                        <span
+                          className="absolute inset-y-1.5 left-2 w-0.5 rounded-full opacity-45"
+                          style={{ backgroundColor: mv.swatchLine }}
+                        />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-100 truncate">{mv.name}</div>
+                        <div className="text-[11px] text-slate-400 truncate">{mv.description}</div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
