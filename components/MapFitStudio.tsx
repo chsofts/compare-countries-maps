@@ -19,6 +19,7 @@ import {
   Minimize2,
   Mic,
   Loader2,
+  History as HistoryIcon,
 } from 'lucide-react';
 import {
   COUNTRIES,
@@ -46,6 +47,16 @@ import {
   computeFactTickerWindows,
   renderSceneAudioBuffer,
 } from '@/lib/audio-synth';
+import {
+  ComparisonConfigSnapshot,
+  HistoryEntry,
+  MAX_HISTORY_ENTRIES,
+  buildConfigSignature,
+  clearComparisonHistory,
+  loadComparisonHistory,
+  pushComparisonHistory,
+  removeComparisonHistoryEntry,
+} from '@/lib/comparison-history';
 import { ExportResult, exportComparisonVideo } from '@/lib/video-exporter';
 import CountrySelect from './CountrySelect';
 import AtlasBrowser from './AtlasBrowser';
@@ -125,8 +136,9 @@ export default function MapFitStudio() {
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  // Saved projects
+  // Saved projects & recent history
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([]);
+  const [recentHistory, setRecentHistory] = useState<HistoryEntry[]>([]);
   const [justSavedNotice, setJustSavedNotice] = useState<boolean>(false);
 
   // Export state
@@ -148,6 +160,7 @@ export default function MapFitStudio() {
   const exportAbortRef = useRef<AbortController | null>(null);
   const audioUploadRef = useRef<HTMLInputElement>(null);
   const playerWrapperRef = useRef<HTMLDivElement>(null);
+  const historyLoadedRef = useRef<boolean>(false);
 
   const sourceRecord = useMemo(
     () => getCountryById(sourceId) ?? COUNTRIES[0],
@@ -201,7 +214,53 @@ export default function MapFitStudio() {
     });
   }, [sourceRecord, targetRecord, durationSec, includeEndCard]);
 
-  // Load saved projects from localStorage on mount
+  const currentSnapshot: ComparisonConfigSnapshot = useMemo(
+    () => ({
+      sourceId,
+      targetId,
+      customTitle,
+      creatorHandle,
+      themeId,
+      mapVisualId,
+      pourTransition,
+      fillStyle,
+      durationSec,
+      glowIntensity,
+      includeEndCard,
+      showAreaTicker,
+      showFactTicker,
+      enableFactVoiceover,
+      ttsVoice,
+      voiceoverVolume,
+      musicMood,
+    }),
+    [
+      sourceId,
+      targetId,
+      customTitle,
+      creatorHandle,
+      themeId,
+      mapVisualId,
+      pourTransition,
+      fillStyle,
+      durationSec,
+      glowIntensity,
+      includeEndCard,
+      showAreaTicker,
+      showFactTicker,
+      enableFactVoiceover,
+      ttsVoice,
+      voiceoverVolume,
+      musicMood,
+    ]
+  );
+
+  const currentSignature = useMemo(
+    () => buildConfigSignature(currentSnapshot),
+    [currentSnapshot]
+  );
+
+  // Load saved projects & recent history from localStorage on mount
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -215,11 +274,22 @@ export default function MapFitStudio() {
       } catch {
         // ignore storage errors
       }
+      setRecentHistory(loadComparisonHistory());
+      historyLoadedRef.current = true;
     });
     return () => {
       active = false;
     };
   }, []);
+
+  // Auto-save recent comparison configuration (debounced) whenever user edits settings
+  useEffect(() => {
+    if (!historyLoadedRef.current) return;
+    const timer = setTimeout(() => {
+      setRecentHistory((prev) => pushComparisonHistory(prev, currentSnapshot));
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [currentSnapshot]);
 
   const expectedVoiceKey = `${sourceRecord.id}-${targetRecord.id}-${ttsVoice}`;
 
@@ -570,7 +640,41 @@ export default function MapFitStudio() {
     }
   };
 
+  const handleRestoreHistory = (entry: HistoryEntry) => {
+    setIsPlaying(false);
+    stopAudio();
+    setSourceId(entry.sourceId);
+    setTargetId(entry.targetId);
+    setCustomTitle(entry.customTitle);
+    setCreatorHandle(entry.creatorHandle);
+    setThemeId(entry.themeId);
+    setMapVisualId(entry.mapVisualId ?? 'dark-grid');
+    setPourTransition(entry.pourTransition ?? 'ribbon-stream');
+    setFillStyle(entry.fillStyle);
+    setDurationSec(entry.durationSec);
+    setGlowIntensity(entry.glowIntensity);
+    setIncludeEndCard(entry.includeEndCard);
+    setShowAreaTicker(entry.showAreaTicker);
+    setShowFactTicker(entry.showFactTicker);
+    setEnableFactVoiceover(entry.enableFactVoiceover);
+    setTtsVoice(entry.ttsVoice);
+    setVoiceoverVolume(entry.voiceoverVolume);
+    setMusicMood(entry.musicMood);
+    setCurrentTime(0);
+    playOffsetRef.current = 0;
+    setRecentHistory((prev) => pushComparisonHistory(prev, entry));
+  };
+
+  const handleRemoveHistoryItem = (id: string) => {
+    setRecentHistory((prev) => removeComparisonHistoryEntry(prev, id));
+  };
+
+  const handleClearHistory = () => {
+    setRecentHistory(clearComparisonHistory());
+  };
+
   const handleExportVideo = async () => {
+    setRecentHistory((prev) => pushComparisonHistory(prev, currentSnapshot));
     setIsPlaying(false);
     stopAudio();
     if (exportUrl) {
@@ -797,8 +901,80 @@ export default function MapFitStudio() {
         <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Configuration Column */}
           <section className="lg:col-span-5 space-y-5 bg-[#0F1624] border border-slate-800 rounded-xl p-5">
-            {/* Quick Presets */}
+            {/* Recent History (Last 5 Configurations) */}
             <div>
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-1.5">
+                  <HistoryIcon className="w-3.5 h-3.5 text-cyan-400" />
+                  Recent History ({recentHistory.length}/{MAX_HISTORY_ENTRIES})
+                </h2>
+                {recentHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearHistory}
+                    className="text-[11px] font-medium text-slate-400 hover:text-rose-300 transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {recentHistory.length === 0 ? (
+                <div className="px-3 py-2.5 bg-[#0B101C] border border-slate-800/90 rounded-lg text-xs text-slate-400">
+                  Your last 5 comparison configurations appear here automatically as you customize, preview, or export.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {recentHistory.map((entry) => {
+                    const src = getCountryById(entry.sourceId);
+                    const tgt = getCountryById(entry.targetId);
+                    const mv = MAP_VISUAL_THEMES.find((m) => m.id === entry.mapVisualId);
+                    const pt = POUR_TRANSITIONS.find((p) => p.id === entry.pourTransition);
+                    const isActive = entry.signature === currentSignature;
+
+                    return (
+                      <div
+                        key={entry.id}
+                        className={`flex items-center justify-between gap-2 rounded-lg border transition-colors ${
+                          isActive
+                            ? 'bg-cyan-500/10 border-cyan-400/50'
+                            : 'bg-[#0B101C] border-slate-800 hover:border-slate-600'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreHistory(entry)}
+                          className="flex-1 min-w-0 px-3 py-2 text-left"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-100 truncate">
+                              {src?.name ?? entry.sourceId} → {tgt?.name ?? entry.targetId}
+                            </span>
+                            <span className="text-[11px] font-mono-tabular text-slate-400 shrink-0">
+                              {isActive ? 'Active' : entry.updatedAt}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                            {mv?.name ?? 'Studio Grid'} · {pt?.name ?? 'Ribbon Stream'} · {entry.durationSec}s
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveHistoryItem(entry.id)}
+                          aria-label="Remove history entry"
+                          className="p-2 mr-1 text-slate-500 hover:text-rose-400 rounded-md shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Quick Presets */}
+            <div className="border-t border-slate-800/80 pt-4">
               <div className="flex items-center justify-between mb-2">
                 <h2 className="text-sm font-semibold text-slate-200">Quick Comparisons</h2>
                 <button
@@ -1368,7 +1544,10 @@ export default function MapFitStudio() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsPlaying((p) => !p)}
+                      onClick={() => {
+                        setRecentHistory((prev) => pushComparisonHistory(prev, currentSnapshot));
+                        setIsPlaying((p) => !p);
+                      }}
                       className="px-4 py-2 bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold text-xs rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
                       {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
