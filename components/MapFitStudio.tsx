@@ -71,11 +71,13 @@ import {
   getExportResolution,
 } from '@/lib/video-exporter';
 import { CustomFrameColors } from '@/lib/flag-color-extractor';
+import { AnnotationTool, MapAnnotation } from '@/lib/map-annotations';
 import CountrySelect from './CountrySelect';
 import AtlasBrowser from './AtlasBrowser';
 import KeyframeTimeline from './KeyframeTimeline';
 import FlagStylePicker from './FlagStylePicker';
 import AreaAnalyticsDashboard from './AreaAnalyticsDashboard';
+import { MapAnnotationOverlay, MapAnnotationToolbar } from './MapAnnotationLayer';
 
 interface SavedProject {
   id: string;
@@ -106,6 +108,7 @@ interface SavedProject {
   musicFadeOutSec?: number;
   customKeyframes?: TimelineKeyframeFractions | null;
   customFrameColors?: CustomFrameColors | null;
+  annotations?: MapAnnotation[];
   savedAt: string;
 }
 
@@ -142,6 +145,12 @@ export default function MapFitStudio() {
   const [showFactTicker, setShowFactTicker] = useState<boolean>(true);
   const [customKeyframes, setCustomKeyframes] = useState<TimelineKeyframeFractions | null>(null);
   const [customFrameColors, setCustomFrameColors] = useState<CustomFrameColors | null>(null);
+  const [annotations, setAnnotations] = useState<MapAnnotation[]>([]);
+  const [annotationTool, setAnnotationTool] = useState<AnnotationTool>('select');
+  const [annotationColor, setAnnotationColor] = useState<string>('#22D3EE');
+  const [annotationStrokeWidth, setAnnotationStrokeWidth] = useState<number>(6);
+  const [annotationFontSize, setAnnotationFontSize] = useState<number>(30);
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
 
   // Audio & Fact Voiceover state
   const [musicMood, setMusicMood] = useState<MusicMood>('synth-pulse');
@@ -238,6 +247,7 @@ export default function MapFitStudio() {
       showAreaTicker,
       showFactTicker,
       customFrameColors,
+      annotations,
     }),
     [
       customTitle,
@@ -253,6 +263,7 @@ export default function MapFitStudio() {
       showAreaTicker,
       showFactTicker,
       customFrameColors,
+      annotations,
     ]
   );
 
@@ -301,6 +312,7 @@ export default function MapFitStudio() {
       musicFadeOutSec: musicFadeOutEnabled ? musicFadeOutSec : 0,
       customKeyframes,
       customFrameColors,
+      annotations,
     }),
     [
       sourceId,
@@ -329,6 +341,7 @@ export default function MapFitStudio() {
       musicFadeOutSec,
       customKeyframes,
       customFrameColors,
+      annotations,
     ]
   );
 
@@ -766,6 +779,7 @@ export default function MapFitStudio() {
       musicFadeOutSec,
       customKeyframes,
       customFrameColors,
+      annotations,
       savedAt: new Date().toLocaleDateString(),
     };
     const next = [newEntry, ...savedProjects].slice(0, 24);
@@ -807,6 +821,8 @@ export default function MapFitStudio() {
     setMusicFadeOutSec(proj.musicFadeOutSec ?? 1.5);
     setCustomKeyframes(proj.customKeyframes ?? null);
     setCustomFrameColors(proj.customFrameColors ?? null);
+    setAnnotations(proj.annotations ?? []);
+    setSelectedAnnotationId(null);
     setCurrentTime(0);
     setActiveTab('studio');
   };
@@ -852,6 +868,8 @@ export default function MapFitStudio() {
     if (outSec > 0) setMusicFadeOutSec(outSec);
     setCustomKeyframes(entry.customKeyframes ?? null);
     setCustomFrameColors(entry.customFrameColors ?? null);
+    setAnnotations(entry.annotations ?? []);
+    setSelectedAnnotationId(null);
     setCurrentTime(0);
     playOffsetRef.current = 0;
     setRecentHistory((prev) => pushComparisonHistory(prev, entry));
@@ -1860,16 +1878,61 @@ export default function MapFitStudio() {
                   height={CANVAS_H}
                   className="w-full h-full block"
                 />
+                <MapAnnotationOverlay
+                  annotations={annotations}
+                  activeTool={annotationTool}
+                  activeColor={annotationColor}
+                  strokeWidth={annotationStrokeWidth}
+                  fontSize={annotationFontSize}
+                  selectedId={selectedAnnotationId}
+                  currentTime={currentTime}
+                  timeline={scene.timeline}
+                  disabled={
+                    (includeEndCard && currentTime >= scene.timeline.endCardStart) ||
+                    (includeCta &&
+                      scene.timeline.ctaStart !== null &&
+                      currentTime >= scene.timeline.ctaStart)
+                  }
+                  onSelect={setSelectedAnnotationId}
+                  onChangeAnnotations={setAnnotations}
+                />
                 <button
                   type="button"
                   onClick={toggleFullscreen}
                   aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
                   title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen preview'}
-                  className="absolute top-3 right-3 p-2 bg-black/65 hover:bg-black/85 border border-white/15 rounded-lg text-slate-100 transition-colors"
+                  className="absolute top-3 right-3 z-20 p-2 bg-black/65 hover:bg-black/85 border border-white/15 rounded-lg text-slate-100 transition-colors"
                 >
                   {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                 </button>
               </div>
+
+              {/* Interactive Annotation & Region Marker Toolbar */}
+              <MapAnnotationToolbar
+                annotations={annotations}
+                activeTool={annotationTool}
+                activeColor={annotationColor}
+                strokeWidth={annotationStrokeWidth}
+                fontSize={annotationFontSize}
+                selectedId={selectedAnnotationId}
+                onChangeTool={(tool) => {
+                  setAnnotationTool(tool);
+                  if (
+                    tool !== 'select' &&
+                    ((includeEndCard && currentTime >= scene.timeline.endCardStart) ||
+                      (includeCta &&
+                        scene.timeline.ctaStart !== null &&
+                        currentTime >= scene.timeline.ctaStart))
+                  ) {
+                    handleSeek(scene.timeline.pourStart);
+                  }
+                }}
+                onChangeColor={setAnnotationColor}
+                onChangeStrokeWidth={setAnnotationStrokeWidth}
+                onChangeFontSize={setAnnotationFontSize}
+                onSelect={setSelectedAnnotationId}
+                onChangeAnnotations={setAnnotations}
+              />
 
               {/* Playback Transport */}
               <div className="w-full max-w-[540px] mt-5 space-y-3">

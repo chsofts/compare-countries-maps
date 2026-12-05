@@ -3,6 +3,7 @@ import { MapVisualId, PourTransitionId } from './countries-data';
 import { CtaLanguageId } from './cta-config';
 import { CustomFrameColors } from './flag-color-extractor';
 import { TimelineKeyframeFractions } from './geo-slicer';
+import { MapAnnotation } from './map-annotations';
 import { ExportResolutionId } from './video-exporter';
 
 export interface ComparisonConfigSnapshot {
@@ -30,6 +31,7 @@ export interface ComparisonConfigSnapshot {
   musicFadeOutSec?: number;
   customKeyframes?: TimelineKeyframeFractions | null;
   customFrameColors?: CustomFrameColors | null;
+  annotations?: MapAnnotation[];
 }
 
 export interface HistoryEntry extends ComparisonConfigSnapshot {
@@ -67,6 +69,7 @@ export function buildConfigSignature(cfg: ComparisonConfigSnapshot): string {
     Number((cfg.musicFadeOutSec ?? 1.5).toFixed(1)),
     cfg.customKeyframes ?? null,
     cfg.customFrameColors ?? null,
+    cfg.annotations ?? [],
   ]);
 }
 

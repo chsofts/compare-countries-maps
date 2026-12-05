@@ -8,6 +8,7 @@ import {
 import { CtaLanguageId, getCtaLanguage } from './cta-config';
 import { CustomFrameColors, getHexLuminance } from './flag-color-extractor';
 import { CANVAS_H, CANVAS_W, ComparisonScene, MapTile } from './geo-slicer';
+import { drawMapAnnotations, MapAnnotation } from './map-annotations';
 
 export interface RenderConfig {
   customTitle: string;
@@ -23,6 +24,7 @@ export interface RenderConfig {
   showAreaTicker: boolean;
   showFactTicker: boolean;
   customFrameColors?: CustomFrameColors | null;
+  annotations?: MapAnnotation[];
 }
 
 function easeInOutCubic(x: number): number {
@@ -1343,6 +1345,11 @@ export function renderFrame(
     ctx.arc(cx, cy, r * pulse, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * easeInOutCubic(ringProgress));
     ctx.stroke();
     ctx.restore();
+  }
+
+  // 6b. Custom Drawing, Pin Markers & Text Region Annotations
+  if (config.annotations && config.annotations.length > 0) {
+    drawMapAnnotations(ctx, config.annotations, t, timeline, isLight);
   }
 
   // 7. Sequential Motion-Graphics Ticker Cards (Area & Facts) below maps after 5s
