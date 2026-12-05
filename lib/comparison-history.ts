@@ -1,6 +1,7 @@
 import { MusicMood, TtsVoiceName } from './audio-synth';
 import { MapVisualId, PourTransitionId } from './countries-data';
 import { CtaLanguageId } from './cta-config';
+import { ExportResolutionId } from './video-exporter';
 
 export interface ComparisonConfigSnapshot {
   sourceId: string;
@@ -16,12 +17,15 @@ export interface ComparisonConfigSnapshot {
   includeEndCard: boolean;
   includeCta?: boolean;
   ctaLanguage?: CtaLanguageId;
+  exportResolution?: ExportResolutionId;
   showAreaTicker: boolean;
   showFactTicker: boolean;
   enableFactVoiceover: boolean;
   ttsVoice: TtsVoiceName;
   voiceoverVolume: number;
   musicMood: MusicMood;
+  musicFadeInSec?: number;
+  musicFadeOutSec?: number;
 }
 
 export interface HistoryEntry extends ComparisonConfigSnapshot {
@@ -48,12 +52,15 @@ export function buildConfigSignature(cfg: ComparisonConfigSnapshot): string {
     cfg.includeEndCard,
     cfg.includeCta ?? true,
     cfg.ctaLanguage ?? 'en',
+    cfg.exportResolution ?? '1080p',
     cfg.showAreaTicker,
     cfg.showFactTicker,
     cfg.enableFactVoiceover,
     cfg.ttsVoice,
     Number(cfg.voiceoverVolume.toFixed(2)),
     cfg.musicMood,
+    Number((cfg.musicFadeInSec ?? 1.0).toFixed(1)),
+    Number((cfg.musicFadeOutSec ?? 1.5).toFixed(1)),
   ]);
 }
 

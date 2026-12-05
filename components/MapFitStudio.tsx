@@ -62,7 +62,13 @@ import {
   pushComparisonHistory,
   removeComparisonHistoryEntry,
 } from '@/lib/comparison-history';
-import { ExportResult, exportComparisonVideo } from '@/lib/video-exporter';
+import {
+  EXPORT_RESOLUTIONS,
+  ExportResolutionId,
+  ExportResult,
+  exportComparisonVideo,
+  getExportResolution,
+} from '@/lib/video-exporter';
 import CountrySelect from './CountrySelect';
 import AtlasBrowser from './AtlasBrowser';
 
@@ -82,12 +88,17 @@ interface SavedProject {
   includeEndCard: boolean;
   includeCta?: boolean;
   ctaLanguage?: CtaLanguageId;
+  exportResolution?: ExportResolutionId;
   showAreaTicker?: boolean;
   showFactTicker?: boolean;
   enableFactVoiceover?: boolean;
   ttsVoice?: TtsVoiceName;
   voiceoverVolume?: number;
   musicMood: MusicMood;
+  musicFadeInEnabled?: boolean;
+  musicFadeInSec?: number;
+  musicFadeOutEnabled?: boolean;
+  musicFadeOutSec?: number;
   savedAt: string;
 }
 
@@ -119,12 +130,17 @@ export default function MapFitStudio() {
   const [includeEndCard, setIncludeEndCard] = useState<boolean>(true);
   const [includeCta, setIncludeCta] = useState<boolean>(true);
   const [ctaLanguage, setCtaLanguage] = useState<CtaLanguageId>('en');
+  const [exportResolution, setExportResolution] = useState<ExportResolutionId>('1080p');
   const [showAreaTicker, setShowAreaTicker] = useState<boolean>(true);
   const [showFactTicker, setShowFactTicker] = useState<boolean>(true);
 
   // Audio & Fact Voiceover state
   const [musicMood, setMusicMood] = useState<MusicMood>('synth-pulse');
   const [volume, setVolume] = useState<number>(0.7);
+  const [musicFadeInEnabled, setMusicFadeInEnabled] = useState<boolean>(true);
+  const [musicFadeInSec, setMusicFadeInSec] = useState<number>(1.0);
+  const [musicFadeOutEnabled, setMusicFadeOutEnabled] = useState<boolean>(true);
+  const [musicFadeOutSec, setMusicFadeOutSec] = useState<number>(1.5);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [customAudioBuffer, setCustomAudioBuffer] = useState<AudioBuffer | null>(null);
   const [customAudioName, setCustomAudioName] = useState<string>('');
@@ -193,6 +209,10 @@ export default function MapFitStudio() {
     () => getCtaLanguage(ctaLanguage),
     [ctaLanguage]
   );
+  const activeExportResolution = useMemo(
+    () => getExportResolution(exportResolution),
+    [exportResolution]
+  );
 
   const renderConfig: RenderConfig = useMemo(
     () => ({
@@ -250,12 +270,15 @@ export default function MapFitStudio() {
       includeEndCard,
       includeCta,
       ctaLanguage,
+      exportResolution,
       showAreaTicker,
       showFactTicker,
       enableFactVoiceover,
       ttsVoice,
       voiceoverVolume,
       musicMood,
+      musicFadeInSec: musicFadeInEnabled ? musicFadeInSec : 0,
+      musicFadeOutSec: musicFadeOutEnabled ? musicFadeOutSec : 0,
     }),
     [
       sourceId,
@@ -271,12 +294,17 @@ export default function MapFitStudio() {
       includeEndCard,
       includeCta,
       ctaLanguage,
+      exportResolution,
       showAreaTicker,
       showFactTicker,
       enableFactVoiceover,
       ttsVoice,
       voiceoverVolume,
       musicMood,
+      musicFadeInEnabled,
+      musicFadeInSec,
+      musicFadeOutEnabled,
+      musicFadeOutSec,
     ]
   );
 
@@ -469,9 +497,13 @@ export default function MapFitStudio() {
     let cancelled = false;
     const voiceoverClips = buildVoiceoverPlacements(voiceoverBuffers, ctaAudioBuffer);
     const effectiveVoiceVol = enableFactVoiceover ? voiceoverVolume : 0.92;
+    const fadeIn = musicFadeInEnabled ? musicFadeInSec : 0;
+    const fadeOut = musicFadeOutEnabled ? musicFadeOutSec : 0;
     renderSceneAudioBuffer(scene, musicMood, {
       customAudio: customAudioBuffer,
       volume,
+      fadeInSec: fadeIn,
+      fadeOutSec: fadeOut,
       voiceoverClips,
       voiceoverVolume: effectiveVoiceVol,
     })
@@ -489,6 +521,10 @@ export default function MapFitStudio() {
     musicMood,
     customAudioBuffer,
     volume,
+    musicFadeInEnabled,
+    musicFadeInSec,
+    musicFadeOutEnabled,
+    musicFadeOutSec,
     voiceoverBuffers,
     ctaAudioBuffer,
     voiceoverVolume,
@@ -693,12 +729,17 @@ export default function MapFitStudio() {
       includeEndCard,
       includeCta,
       ctaLanguage,
+      exportResolution,
       showAreaTicker,
       showFactTicker,
       enableFactVoiceover,
       ttsVoice,
       voiceoverVolume,
       musicMood,
+      musicFadeInEnabled,
+      musicFadeInSec,
+      musicFadeOutEnabled,
+      musicFadeOutSec,
       savedAt: new Date().toLocaleDateString(),
     };
     const next = [newEntry, ...savedProjects].slice(0, 24);
@@ -727,12 +768,17 @@ export default function MapFitStudio() {
     setIncludeEndCard(proj.includeEndCard);
     setIncludeCta(proj.includeCta ?? true);
     setCtaLanguage(proj.ctaLanguage ?? 'en');
+    setExportResolution(proj.exportResolution ?? '1080p');
     setShowAreaTicker(proj.showAreaTicker ?? true);
     setShowFactTicker(proj.showFactTicker ?? true);
     setEnableFactVoiceover(proj.enableFactVoiceover ?? false);
     setTtsVoice(proj.ttsVoice ?? 'Kore');
     setVoiceoverVolume(proj.voiceoverVolume ?? 0.9);
     setMusicMood(proj.musicMood);
+    setMusicFadeInEnabled(proj.musicFadeInEnabled ?? true);
+    setMusicFadeInSec(proj.musicFadeInSec ?? 1.0);
+    setMusicFadeOutEnabled(proj.musicFadeOutEnabled ?? true);
+    setMusicFadeOutSec(proj.musicFadeOutSec ?? 1.5);
     setCurrentTime(0);
     setActiveTab('studio');
   };
@@ -763,12 +809,19 @@ export default function MapFitStudio() {
     setIncludeEndCard(entry.includeEndCard);
     setIncludeCta(entry.includeCta ?? true);
     setCtaLanguage(entry.ctaLanguage ?? 'en');
+    setExportResolution(entry.exportResolution ?? '1080p');
     setShowAreaTicker(entry.showAreaTicker);
     setShowFactTicker(entry.showFactTicker);
     setEnableFactVoiceover(entry.enableFactVoiceover);
     setTtsVoice(entry.ttsVoice);
     setVoiceoverVolume(entry.voiceoverVolume);
     setMusicMood(entry.musicMood);
+    const inSec = entry.musicFadeInSec ?? 1.0;
+    const outSec = entry.musicFadeOutSec ?? 1.5;
+    setMusicFadeInEnabled(inSec > 0);
+    if (inSec > 0) setMusicFadeInSec(inSec);
+    setMusicFadeOutEnabled(outSec > 0);
+    if (outSec > 0) setMusicFadeOutSec(outSec);
     setCurrentTime(0);
     playOffsetRef.current = 0;
     setRecentHistory((prev) => pushComparisonHistory(prev, entry));
@@ -793,7 +846,7 @@ export default function MapFitStudio() {
     setExportResult(null);
     setExportError(null);
     setExportProgress(0);
-    setExportStatus('Preparing 1080×1920 render...');
+    setExportStatus(`Preparing ${activeExportResolution.shortLabel} render...`);
     setIsExporting(true);
 
     const abort = new AbortController();
@@ -818,11 +871,14 @@ export default function MapFitStudio() {
       const audio = await renderSceneAudioBuffer(scene, musicMood, {
         customAudio: customAudioBuffer,
         volume,
+        fadeInSec: musicFadeInEnabled ? musicFadeInSec : 0,
+        fadeOutSec: musicFadeOutEnabled ? musicFadeOutSec : 0,
         voiceoverClips,
         voiceoverVolume: effectiveVoiceVol,
       });
       const result = await exportComparisonVideo(scene, renderConfig, audio, {
         fps: 30,
+        resolution: exportResolution,
         signal: abort.signal,
         onProgress: (pct, msg) => {
           setExportProgress(pct);
@@ -1623,15 +1679,27 @@ export default function MapFitStudio() {
               </div>
 
               {customAudioName ? (
-                <div className="flex items-center justify-between px-3 py-2 bg-[#0B101C] border border-cyan-500/40 rounded-lg text-xs">
-                  <span className="text-cyan-200 truncate">Track: {customAudioName}</span>
+                <div className="flex items-center justify-between px-3 py-2.5 bg-[#0B101C] border border-cyan-500/40 rounded-lg text-xs">
+                  <div className="min-w-0">
+                    <div className="text-cyan-200 font-medium truncate">
+                      Track: {customAudioName}
+                    </div>
+                    {customAudioBuffer && (
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {customAudioBuffer.duration.toFixed(1)}s{' '}
+                        {customAudioBuffer.duration < scene.timeline.totalDuration
+                          ? '· loops to fit video'
+                          : '· trimmed to video length'}
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
                       setCustomAudioBuffer(null);
                       setCustomAudioName('');
                     }}
-                    className="text-slate-400 hover:text-slate-200 ml-2 shrink-0"
+                    className="text-slate-400 hover:text-slate-200 ml-3 shrink-0"
                   >
                     Clear
                   </button>
@@ -1669,6 +1737,63 @@ export default function MapFitStudio() {
                   onChange={(e) => setVolume(parseFloat(e.target.value))}
                   className="w-40 accent-cyan-400"
                 />
+              </div>
+
+              {/* Fade In / Fade Out Controls */}
+              <div className="pt-2 border-t border-slate-800/60 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={musicFadeInEnabled}
+                      onChange={(e) => setMusicFadeInEnabled(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-cyan-400 rounded"
+                    />
+                    <span>Fade In at Start</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={4.0}
+                      step={0.5}
+                      disabled={!musicFadeInEnabled}
+                      value={musicFadeInSec}
+                      onChange={(e) => setMusicFadeInSec(parseFloat(e.target.value))}
+                      className="w-28 accent-cyan-400 disabled:opacity-40"
+                    />
+                    <span className="text-[11px] font-mono-tabular text-slate-300 w-9 text-right">
+                      {musicFadeInEnabled ? `${musicFadeInSec.toFixed(1)}s` : 'Off'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={musicFadeOutEnabled}
+                      onChange={(e) => setMusicFadeOutEnabled(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-cyan-400 rounded"
+                    />
+                    <span>Fade Out at End</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={5.0}
+                      step={0.5}
+                      disabled={!musicFadeOutEnabled}
+                      value={musicFadeOutSec}
+                      onChange={(e) => setMusicFadeOutSec(parseFloat(e.target.value))}
+                      className="w-28 accent-cyan-400 disabled:opacity-40"
+                    />
+                    <span className="text-[11px] font-mono-tabular text-slate-300 w-9 text-right">
+                      {musicFadeOutEnabled ? `${musicFadeOutSec.toFixed(1)}s` : 'Off'}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
@@ -1779,23 +1904,58 @@ export default function MapFitStudio() {
                   ))}
                 </div>
 
-                {/* Primary Export CTA placed cleanly below the player */}
-                <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-3">
-                  <span className="text-xs text-slate-400">
-                    1080×1920 vertical · 30fps · {durationSec}s
-                    {includeCta
-                      ? ` + ${activeCtaLanguage.ctaDurationSec.toFixed(1)}s CTA (${scene.timeline.totalDuration.toFixed(1)}s total)`
-                      : ''}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleExportVideo}
-                    disabled={isExporting}
-                    className="px-4 py-2.5 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
-                  >
-                    <Film className="w-4 h-4" />
-                    Export 1080×1920 MP4
-                  </button>
+                {/* Export Resolution Selector & Primary Export CTA */}
+                <div className="pt-3 border-t border-slate-800/80 space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs font-medium text-slate-300">
+                        Export Resolution
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {activeExportResolution.description}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {EXPORT_RESOLUTIONS.map((resOpt) => {
+                        const selected = resOpt.id === exportResolution;
+                        return (
+                          <button
+                            key={resOpt.id}
+                            type="button"
+                            onClick={() => setExportResolution(resOpt.id)}
+                            className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                              selected
+                                ? 'bg-cyan-500/15 border-cyan-400/70 text-cyan-100'
+                                : 'bg-[#0B101C] border-slate-800 hover:border-slate-600 text-slate-300'
+                            }`}
+                          >
+                            <div className="text-xs font-semibold">{resOpt.label}</div>
+                            <div className="text-[11px] font-mono-tabular text-slate-400">
+                              {resOpt.shortLabel}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-slate-400">
+                      {activeExportResolution.shortLabel} · 30fps · {durationSec}s
+                      {includeCta
+                        ? ` + ${activeCtaLanguage.ctaDurationSec.toFixed(1)}s CTA (${scene.timeline.totalDuration.toFixed(1)}s total)`
+                        : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleExportVideo}
+                      disabled={isExporting}
+                      className="px-4 py-2.5 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+                    >
+                      <Film className="w-4 h-4" />
+                      Export {activeExportResolution.label} MP4
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1865,7 +2025,7 @@ export default function MapFitStudio() {
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-100">
                 {isExporting
-                  ? 'Rendering 1080×1920 Video'
+                  ? `Rendering ${activeExportResolution.shortLabel} Video`
                   : exportError
                     ? 'Export Error'
                     : 'Video Export Complete'}
@@ -1916,7 +2076,7 @@ export default function MapFitStudio() {
             {exportUrl && exportResult && (
               <div className="space-y-4">
                 <div className="text-xs text-slate-400 flex items-center gap-2">
-                  <span>1080×1920 · 30fps</span>
+                  <span>{exportResult.width}×{exportResult.height} · 30fps</span>
                   <span aria-hidden="true">·</span>
                   <span>{exportResult.encoderUsed}</span>
                   <span aria-hidden="true">·</span>
@@ -1929,7 +2089,7 @@ export default function MapFitStudio() {
 
                 <a
                   href={exportUrl}
-                  download={`${sourceRecord.id.toLowerCase()}-in-${targetRecord.id.toLowerCase()}-1080x1920.${exportResult.extension}`}
+                  download={`${sourceRecord.id.toLowerCase()}-in-${targetRecord.id.toLowerCase()}-${exportResult.resolutionId}.${exportResult.extension}`}
                   className="w-full py-2.5 bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold text-sm rounded-lg flex items-center justify-center gap-2"
                 >
                   <Download className="w-4 h-4" />
