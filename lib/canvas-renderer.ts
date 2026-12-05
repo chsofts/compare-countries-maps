@@ -5,6 +5,7 @@ import {
   PourTransitionId,
   VideoThemeStyle,
 } from './countries-data';
+import { CtaLanguageId, getCtaLanguage } from './cta-config';
 import { CANVAS_H, CANVAS_W, ComparisonScene, MapTile } from './geo-slicer';
 
 export interface RenderConfig {
@@ -16,6 +17,8 @@ export interface RenderConfig {
   fillStyle: 'bands' | 'solid';
   glowIntensity: number; // 0.4 to 1.6
   includeEndCard: boolean;
+  includeCta?: boolean;
+  ctaLanguage?: CtaLanguageId;
   showAreaTicker: boolean;
   showFactTicker: boolean;
 }
@@ -600,6 +603,176 @@ export function renderFrame(
   // 1. Selected Map Visual Background
   drawMapBackground(ctx, mapVisual, theme);
 
+  // Check if we are in the extra-duration Comment CTA segment
+  if (
+    (config.includeCta ?? true) &&
+    timeline.ctaStart !== null &&
+    t >= timeline.ctaStart
+  ) {
+    const ctaSpec = getCtaLanguage(config.ctaLanguage);
+    const ctaT = t - timeline.ctaStart;
+    const enterAlpha = Math.min(1, ctaT / 0.35);
+    const popScale = 0.92 + 0.08 * easeOutBack(Math.min(1, ctaT / 0.42));
+
+    ctx.save();
+    ctx.fillStyle = `rgba(4, 7, 15, ${0.95 * enterAlpha})`;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    // Subtle radial spotlight behind CTA card
+    const spot = ctx.createRadialGradient(
+      CANVAS_W / 2,
+      CANVAS_H * 0.46,
+      60,
+      CANVAS_W / 2,
+      CANVAS_H * 0.46,
+      640
+    );
+    spot.addColorStop(0, `${theme.targetGlowColor}28`);
+    spot.addColorStop(0.55, `${theme.accentColor}12`);
+    spot.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    ctx.globalAlpha = enterAlpha;
+    ctx.translate(CANVAS_W / 2, CANVAS_H * 0.47);
+    ctx.scale(popScale, popScale);
+    ctx.translate(-CANVAS_W / 2, -CANVAS_H * 0.47);
+
+    const cardX = 82;
+    const cardW = CANVAS_W - 164;
+    const cardY = 560;
+    const cardH = 740;
+
+    // Main frosted CTA card container
+    ctx.shadowColor = theme.targetGlowColor;
+    ctx.shadowBlur = 28 * glowIntensity;
+    ctx.fillStyle = 'rgba(11, 17, 30, 0.96)';
+    ctx.strokeStyle = theme.targetGlowColor;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 28);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Top badge frame
+    drawOutlinedBox(
+      ctx,
+      ctaSpec.badgeText,
+      CANVAS_W / 2,
+      cardY + 74,
+      theme.accentColor,
+      theme.accentColor,
+      'rgba(15, 23, 42, 0.96)',
+      1,
+      24
+    );
+
+    // Vector Comment / Speech Bubble Icon
+    const iconCx = CANVAS_W / 2;
+    const iconCy = cardY + 190;
+    ctx.save();
+    ctx.strokeStyle = theme.targetGlowColor;
+    ctx.fillStyle = `${theme.targetGlowColor}1F`;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.roundRect(iconCx - 54, iconCy - 38, 108, 72, 18);
+    ctx.fill();
+    ctx.stroke();
+    // Speech tail
+    ctx.beginPath();
+    ctx.moveTo(iconCx - 20, iconCy + 34);
+    ctx.lineTo(iconCx - 34, iconCy + 54);
+    ctx.lineTo(iconCx + 2, iconCy + 34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Two country slots inside speech bubble
+    ctx.fillStyle = theme.accentColor;
+    ctx.beginPath();
+    ctx.arc(iconCx - 24, iconCy - 2, 7, 0, Math.PI * 2);
+    ctx.arc(iconCx, iconCy - 2, 7, 0, Math.PI * 2);
+    ctx.arc(iconCx + 24, iconCy - 2, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Localized Headline & Instruction
+    ctx.save();
+    if (ctaSpec.rtl && 'direction' in ctx) {
+      (ctx as CanvasRenderingContext2D & { direction: string }).direction = 'rtl';
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '800 46px Outfit, "Plus Jakarta Sans", system-ui, sans-serif';
+    const headLines = wrapTextLines(ctx, ctaSpec.headline, cardW - 96);
+    headLines.forEach((line, idx) => {
+      ctx.fillText(line, CANVAS_W / 2, cardY + 266 + idx * 58, cardW - 88);
+    });
+
+    const subY = cardY + 266 + Math.max(1, headLines.length) * 58 + 22;
+    ctx.fillStyle = theme.accentColor;
+    ctx.font = '700 32px "Plus Jakarta Sans", system-ui, sans-serif';
+    const subLines = wrapTextLines(ctx, ctaSpec.subline, cardW - 96);
+    subLines.forEach((line, idx) => {
+      ctx.fillText(line, CANVAS_W / 2, subY + idx * 44, cardW - 88);
+    });
+    ctx.restore();
+
+    // Animated Comment-Box Prompt ("Country 1 vs Country 2")
+    const inputX = cardX + 64;
+    const inputW = cardW - 128;
+    const inputY = cardY + 528;
+    const inputH = 86;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.roundRect(inputX, inputY, inputW, inputH, 16);
+    ctx.fill();
+
+    const samplePrompt = 'Country 1  vs  Country 2';
+    const typeProgress = Math.min(1, Math.max(0, (ctaT - 0.35) / 1.4));
+    const charCount = Math.max(1, Math.floor(samplePrompt.length * typeProgress));
+    const cursorVisible = Math.floor(ctaT * 2.5) % 2 === 0;
+    const typedText =
+      samplePrompt.slice(0, charCount) + (typeProgress < 1 || cursorVisible ? '|' : '');
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '700 32px Outfit, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(typedText, CANVAS_W / 2, inputY + inputH / 2 + 1, inputW - 44);
+
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '600 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(ctaSpec.commentHint, CANVAS_W / 2, inputY + inputH + 22, cardW - 96);
+
+    // Bouncing downward pointer arrow toward comments
+    const bounceY = Math.sin(ctaT * 5.2) * 10;
+    const arrowY = cardY + cardH + 66 + bounceY;
+    ctx.strokeStyle = theme.accentColor;
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(CANVAS_W / 2, arrowY - 26);
+    ctx.lineTo(CANVAS_W / 2, arrowY + 18);
+    ctx.moveTo(CANVAS_W / 2 - 20, arrowY - 2);
+    ctx.lineTo(CANVAS_W / 2, arrowY + 18);
+    ctx.lineTo(CANVAS_W / 2 + 20, arrowY - 2);
+    ctx.stroke();
+
+    const handleText = config.creatorHandle.trim() || '@geopourstudio';
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+    ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(handleText, CANVAS_W / 2, CANVAS_H - 92);
+
+    ctx.restore();
+    return;
+  }
+
   // Check if we are in the creator end card
   if (config.includeEndCard && t >= timeline.endCardStart) {
     const endAlpha = Math.min(1, (t - timeline.endCardStart) / 0.45);
@@ -1146,10 +1319,11 @@ export function renderFrame(
       });
     }
 
-    const tickerStart = timeline.totalDuration <= 10 ? timeline.totalDuration * 0.3 : 5.0;
+    const baseDur = timeline.baseDuration ?? timeline.totalDuration;
+    const tickerStart = baseDur <= 10 ? baseDur * 0.3 : 5.0;
     const tickerEnd = Math.max(
       tickerStart + 1.0,
-      Math.min(timeline.endCardStart, timeline.totalDuration) - 0.35
+      Math.min(timeline.endCardStart, baseDur) - 0.35
     );
 
     if (cards.length > 0 && t >= tickerStart && t < tickerEnd) {

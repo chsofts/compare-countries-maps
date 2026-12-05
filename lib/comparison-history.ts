@@ -1,5 +1,6 @@
 import { MusicMood, TtsVoiceName } from './audio-synth';
 import { MapVisualId, PourTransitionId } from './countries-data';
+import { CtaLanguageId } from './cta-config';
 
 export interface ComparisonConfigSnapshot {
   sourceId: string;
@@ -13,6 +14,8 @@ export interface ComparisonConfigSnapshot {
   durationSec: number;
   glowIntensity: number;
   includeEndCard: boolean;
+  includeCta?: boolean;
+  ctaLanguage?: CtaLanguageId;
   showAreaTicker: boolean;
   showFactTicker: boolean;
   enableFactVoiceover: boolean;
@@ -43,6 +46,8 @@ export function buildConfigSignature(cfg: ComparisonConfigSnapshot): string {
     cfg.durationSec,
     Number(cfg.glowIntensity.toFixed(1)),
     cfg.includeEndCard,
+    cfg.includeCta ?? true,
+    cfg.ctaLanguage ?? 'en',
     cfg.showAreaTicker,
     cfg.showFactTicker,
     cfg.enableFactVoiceover,

@@ -33,10 +33,11 @@ export function computeFactTickerWindows(
   if (!showFactTicker) return [];
   const { timeline } = scene;
   const totalCards = (showAreaTicker ? 2 : 0) + 2;
-  const tickerStart = timeline.totalDuration <= 10 ? timeline.totalDuration * 0.3 : 5.0;
+  const baseDur = timeline.baseDuration ?? timeline.totalDuration;
+  const tickerStart = baseDur <= 10 ? baseDur * 0.3 : 5.0;
   const tickerEnd = Math.max(
     tickerStart + 1.0,
-    Math.min(timeline.endCardStart, timeline.totalDuration) - 0.35
+    Math.min(timeline.endCardStart, baseDur) - 0.35
   );
   const slotDur = (tickerEnd - tickerStart) / totalCards;
   const firstFactIdx = showAreaTicker ? 2 : 0;
@@ -199,9 +200,11 @@ export async function renderSceneAudioBuffer(
       t >= timeline.oneLeftPauseStart &&
       t < timeline.oneLeftPauseEnd;
 
-    const inEndCard = t >= timeline.endCardStart;
+    const inEndCardOrCta =
+      t >= timeline.endCardStart ||
+      (timeline.ctaStart !== null && t >= timeline.ctaStart);
 
-    if (inEndCard) {
+    if (inEndCardOrCta) {
       if (stepIdx % 4 === 0) {
         scheduleNote(offline, musicMaster, t, scaleNotes[0] * 0.5, 0.5, 'sine', 0.08);
       }

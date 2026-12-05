@@ -81,6 +81,9 @@ export interface ComparisonScene {
     verdictStart: number;
     punchlineStart: number;
     endCardStart: number;
+    baseDuration: number;
+    ctaStart: number | null;
+    ctaEnd: number | null;
     totalDuration: number;
   };
 }
@@ -172,9 +175,10 @@ export function buildComparisonScene(
   options?: {
     durationSec?: number;
     includeEndCard?: boolean;
+    includeCta?: boolean;
+    ctaDurationSec?: number;
   }
 ): ComparisonScene {
-  const totalDuration = options?.durationSec ?? 24;
   const includeEndCard = options?.includeEndCard ?? true;
 
   const sourceFeature = getMainLandmassFeature(sourceRecord);
@@ -502,14 +506,21 @@ export function buildComparisonScene(
     ? totalSourceTiles
     : Math.max(1, Math.min(totalSourceTiles - 1, Math.round((targetArea / sourceArea) * totalSourceTiles)));
 
-  // Timeline beat structure scaled cleanly to totalDuration
-  const timeScale = totalDuration / 24;
+  // Timeline beat structure scaled cleanly to baseDuration (CTA duration is added on top)
+  const baseDuration = options?.durationSec ?? 24;
+  const includeCta = options?.includeCta ?? true;
+  const extraCtaDuration = includeCta ? Math.max(3, options?.ctaDurationSec ?? 6.0) : 0;
+  const totalDuration = Number((baseDuration + extraCtaDuration).toFixed(2));
+
+  const timeScale = baseDuration / 24;
   const hookEnd = 1.2 * timeScale;
   const pourStart = hookEnd;
   const pourEnd = (includeEndCard ? 16.2 : 17.5) * timeScale;
   const verdictStart = (includeEndCard ? 17.4 : 18.8) * timeScale;
   const punchlineStart = (includeEndCard ? 19.3 : 20.8) * timeScale;
-  const endCardStart = includeEndCard ? 22.0 * timeScale : totalDuration + 1;
+  const endCardStart = includeEndCard ? 22.0 * timeScale : baseDuration + 1;
+  const ctaStart = includeCta ? baseDuration : null;
+  const ctaEnd = includeCta ? totalDuration : null;
 
   // Identify active pouring regions (those that contain tiles < cutoffTileCount)
   const pouringRegionsMeta: Array<{
@@ -723,6 +734,9 @@ export function buildComparisonScene(
       verdictStart,
       punchlineStart,
       endCardStart,
+      baseDuration,
+      ctaStart,
+      ctaEnd,
       totalDuration,
     },
   };

@@ -32,6 +32,11 @@ import {
   getCountryById,
 } from '@/lib/countries-data';
 import {
+  CTA_LANGUAGES,
+  CtaLanguageId,
+  getCtaLanguage,
+} from '@/lib/cta-config';
+import {
   CANVAS_H,
   CANVAS_W,
   ComparisonScene,
@@ -75,6 +80,8 @@ interface SavedProject {
   durationSec: number;
   glowIntensity: number;
   includeEndCard: boolean;
+  includeCta?: boolean;
+  ctaLanguage?: CtaLanguageId;
   showAreaTicker?: boolean;
   showFactTicker?: boolean;
   enableFactVoiceover?: boolean;
@@ -110,6 +117,8 @@ export default function MapFitStudio() {
   const [durationSec, setDurationSec] = useState<number>(25);
   const [glowIntensity, setGlowIntensity] = useState<number>(1.0);
   const [includeEndCard, setIncludeEndCard] = useState<boolean>(true);
+  const [includeCta, setIncludeCta] = useState<boolean>(true);
+  const [ctaLanguage, setCtaLanguage] = useState<CtaLanguageId>('en');
   const [showAreaTicker, setShowAreaTicker] = useState<boolean>(true);
   const [showFactTicker, setShowFactTicker] = useState<boolean>(true);
 
@@ -120,6 +129,7 @@ export default function MapFitStudio() {
   const [customAudioBuffer, setCustomAudioBuffer] = useState<AudioBuffer | null>(null);
   const [customAudioName, setCustomAudioName] = useState<string>('');
   const [renderedAudio, setRenderedAudio] = useState<AudioBuffer | null>(null);
+  const [ctaAudioBuffer, setCtaAudioBuffer] = useState<AudioBuffer | null>(null);
   const [enableFactVoiceover, setEnableFactVoiceover] = useState<boolean>(false);
   const [ttsVoice, setTtsVoice] = useState<TtsVoiceName>('Kore');
   const [voiceoverVolume, setVoiceoverVolume] = useState<number>(0.9);
@@ -161,6 +171,7 @@ export default function MapFitStudio() {
   const audioUploadRef = useRef<HTMLInputElement>(null);
   const playerWrapperRef = useRef<HTMLDivElement>(null);
   const historyLoadedRef = useRef<boolean>(false);
+  const ctaBufferCacheRef = useRef<Partial<Record<CtaLanguageId, AudioBuffer>>>({});
 
   const sourceRecord = useMemo(
     () => getCountryById(sourceId) ?? COUNTRIES[0],
@@ -178,6 +189,10 @@ export default function MapFitStudio() {
     () => MAP_VISUAL_THEMES.find((m) => m.id === mapVisualId) ?? MAP_VISUAL_THEMES[0],
     [mapVisualId]
   );
+  const activeCtaLanguage = useMemo(
+    () => getCtaLanguage(ctaLanguage),
+    [ctaLanguage]
+  );
 
   const renderConfig: RenderConfig = useMemo(
     () => ({
@@ -189,6 +204,8 @@ export default function MapFitStudio() {
       fillStyle,
       glowIntensity,
       includeEndCard,
+      includeCta,
+      ctaLanguage,
       showAreaTicker,
       showFactTicker,
     }),
@@ -201,18 +218,22 @@ export default function MapFitStudio() {
       fillStyle,
       glowIntensity,
       includeEndCard,
+      includeCta,
+      ctaLanguage,
       showAreaTicker,
       showFactTicker,
     ]
   );
 
-  // Build spatial scene synchronously from bundled Natural Earth geometry
+  // Build spatial scene synchronously from bundled Natural Earth geometry (CTA adds extra duration on top)
   const scene: ComparisonScene = useMemo(() => {
     return buildComparisonScene(sourceRecord, targetRecord, {
       durationSec,
       includeEndCard,
+      includeCta,
+      ctaDurationSec: activeCtaLanguage.ctaDurationSec,
     });
-  }, [sourceRecord, targetRecord, durationSec, includeEndCard]);
+  }, [sourceRecord, targetRecord, durationSec, includeEndCard, includeCta, activeCtaLanguage.ctaDurationSec]);
 
   const currentSnapshot: ComparisonConfigSnapshot = useMemo(
     () => ({
@@ -227,6 +248,8 @@ export default function MapFitStudio() {
       durationSec,
       glowIntensity,
       includeEndCard,
+      includeCta,
+      ctaLanguage,
       showAreaTicker,
       showFactTicker,
       enableFactVoiceover,
@@ -246,6 +269,8 @@ export default function MapFitStudio() {
       durationSec,
       glowIntensity,
       includeEndCard,
+      includeCta,
+      ctaLanguage,
       showAreaTicker,
       showFactTicker,
       enableFactVoiceover,
@@ -349,38 +374,106 @@ export default function MapFitStudio() {
     [expectedVoiceKey, fetchSingleTtsClip, sourceRecord, targetRecord, ttsVoice]
   );
 
-  const buildVoiceoverPlacements = useCallback(
-    (buffers: { key: string; fact1: AudioBuffer; fact2: AudioBuffer } | null): VoiceoverClipPlacement[] => {
-      if (!showFactTicker || !enableFactVoiceover || !buffers || buffers.key !== expectedVoiceKey) {
-        return [];
+  const fetchPreGeneratedCtaBuffer = useCallback(
+    async (langId: CtaLanguageId, signal?: AbortSignal): Promise<AudioBuffer> => {
+      const cached = ctaBufferCacheRef.current[langId];
+      if (cached) return cached;
+      const spec = getCtaLanguage(langId);
+      const res = await fetch(spec.audioUrl, { signal });
+      if (!res.ok) {
+        throw new Error(`Could not load CTA audio for ${spec.label}.`);
       }
-      const windows = computeFactTickerWindows(scene, showAreaTicker, showFactTicker);
-      if (windows.length < 2) return [];
-      return [
-        {
-          buffer: buffers.fact1,
-          startSec: windows[0].startSec + 0.1,
-          maxDurationSec: Math.max(0.6, windows[0].durationSec - 0.1),
-        },
-        {
-          buffer: buffers.fact2,
-          startSec: windows[1].startSec + 0.1,
-          maxDurationSec: Math.max(0.6, windows[1].durationSec - 0.1),
-        },
-      ];
+      const arr = await res.arrayBuffer();
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const decodeCtx = new Ctx();
+      try {
+        const decoded = await decodeCtx.decodeAudioData(arr);
+        ctaBufferCacheRef.current[langId] = decoded;
+        return decoded;
+      } finally {
+        await decodeCtx.close().catch(() => {});
+      }
     },
-    [enableFactVoiceover, expectedVoiceKey, scene, showAreaTicker, showFactTicker]
+    []
   );
 
-  // Pre-render synchronized AudioBuffer whenever scene, music, or voiceover settings change
+  // Load bundled pre-generated CTA audio whenever selected CTA language changes
   useEffect(() => {
     let cancelled = false;
-    const voiceoverClips = buildVoiceoverPlacements(voiceoverBuffers);
+    const syncCtaAudio = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      if (!includeCta) {
+        setCtaAudioBuffer(null);
+        return;
+      }
+      try {
+        const buf = await fetchPreGeneratedCtaBuffer(ctaLanguage);
+        if (!cancelled) setCtaAudioBuffer(buf);
+      } catch {
+        if (!cancelled) setCtaAudioBuffer(null);
+      }
+    };
+    void syncCtaAudio();
+    return () => {
+      cancelled = true;
+    };
+  }, [includeCta, ctaLanguage, fetchPreGeneratedCtaBuffer]);
+
+  const buildVoiceoverPlacements = useCallback(
+    (
+      buffers: { key: string; fact1: AudioBuffer; fact2: AudioBuffer } | null,
+      activeCtaBuf: AudioBuffer | null
+    ): VoiceoverClipPlacement[] => {
+      const clips: VoiceoverClipPlacement[] = [];
+      if (showFactTicker && enableFactVoiceover && buffers && buffers.key === expectedVoiceKey) {
+        const windows = computeFactTickerWindows(scene, showAreaTicker, showFactTicker);
+        if (windows.length >= 2) {
+          clips.push(
+            {
+              buffer: buffers.fact1,
+              startSec: windows[0].startSec + 0.1,
+              maxDurationSec: Math.max(0.6, windows[0].durationSec - 0.1),
+            },
+            {
+              buffer: buffers.fact2,
+              startSec: windows[1].startSec + 0.1,
+              maxDurationSec: Math.max(0.6, windows[1].durationSec - 0.1),
+            }
+          );
+        }
+      }
+
+      if (
+        includeCta &&
+        activeCtaBuf &&
+        scene.timeline.ctaStart !== null &&
+        scene.timeline.ctaEnd !== null
+      ) {
+        clips.push({
+          buffer: activeCtaBuf,
+          startSec: scene.timeline.ctaStart + 0.25,
+          maxDurationSec: Math.max(1.0, scene.timeline.ctaEnd - scene.timeline.ctaStart - 0.3),
+        });
+      }
+
+      return clips;
+    },
+    [enableFactVoiceover, expectedVoiceKey, includeCta, scene, showAreaTicker, showFactTicker]
+  );
+
+  // Pre-render synchronized AudioBuffer whenever scene, music, or voiceover/CTA settings change
+  useEffect(() => {
+    let cancelled = false;
+    const voiceoverClips = buildVoiceoverPlacements(voiceoverBuffers, ctaAudioBuffer);
+    const effectiveVoiceVol = enableFactVoiceover ? voiceoverVolume : 0.92;
     renderSceneAudioBuffer(scene, musicMood, {
       customAudio: customAudioBuffer,
       volume,
       voiceoverClips,
-      voiceoverVolume,
+      voiceoverVolume: effectiveVoiceVol,
     })
       .then((buf) => {
         if (!cancelled) setRenderedAudio(buf);
@@ -391,7 +484,17 @@ export default function MapFitStudio() {
     return () => {
       cancelled = true;
     };
-  }, [scene, musicMood, customAudioBuffer, volume, voiceoverBuffers, voiceoverVolume, buildVoiceoverPlacements]);
+  }, [
+    scene,
+    musicMood,
+    customAudioBuffer,
+    volume,
+    voiceoverBuffers,
+    ctaAudioBuffer,
+    voiceoverVolume,
+    enableFactVoiceover,
+    buildVoiceoverPlacements,
+  ]);
 
   const stopAudio = useCallback(() => {
     if (audioSourceRef.current) {
@@ -588,6 +691,8 @@ export default function MapFitStudio() {
       durationSec,
       glowIntensity,
       includeEndCard,
+      includeCta,
+      ctaLanguage,
       showAreaTicker,
       showFactTicker,
       enableFactVoiceover,
@@ -620,6 +725,8 @@ export default function MapFitStudio() {
     setDurationSec(proj.durationSec);
     setGlowIntensity(proj.glowIntensity);
     setIncludeEndCard(proj.includeEndCard);
+    setIncludeCta(proj.includeCta ?? true);
+    setCtaLanguage(proj.ctaLanguage ?? 'en');
     setShowAreaTicker(proj.showAreaTicker ?? true);
     setShowFactTicker(proj.showFactTicker ?? true);
     setEnableFactVoiceover(proj.enableFactVoiceover ?? false);
@@ -654,6 +761,8 @@ export default function MapFitStudio() {
     setDurationSec(entry.durationSec);
     setGlowIntensity(entry.glowIntensity);
     setIncludeEndCard(entry.includeEndCard);
+    setIncludeCta(entry.includeCta ?? true);
+    setCtaLanguage(entry.ctaLanguage ?? 'en');
     setShowAreaTicker(entry.showAreaTicker);
     setShowFactTicker(entry.showFactTicker);
     setEnableFactVoiceover(entry.enableFactVoiceover);
@@ -698,12 +807,19 @@ export default function MapFitStudio() {
         activeVoiceBuffers = await generateFactVoiceoverClips(abort.signal);
       }
 
-      const voiceoverClips = buildVoiceoverPlacements(activeVoiceBuffers);
+      let activeCtaAudio = ctaAudioBuffer;
+      if (includeCta && !activeCtaAudio) {
+        setExportStatus(`Loading ${activeCtaLanguage.label} CTA audio...`);
+        activeCtaAudio = await fetchPreGeneratedCtaBuffer(ctaLanguage, abort.signal);
+      }
+
+      const voiceoverClips = buildVoiceoverPlacements(activeVoiceBuffers, activeCtaAudio);
+      const effectiveVoiceVol = enableFactVoiceover ? voiceoverVolume : 0.92;
       const audio = await renderSceneAudioBuffer(scene, musicMood, {
         customAudio: customAudioBuffer,
         volume,
         voiceoverClips,
-        voiceoverVolume,
+        voiceoverVolume: effectiveVoiceVol,
       });
       const result = await exportComparisonVideo(scene, renderConfig, audio, {
         fps: 30,
@@ -745,8 +861,11 @@ export default function MapFitStudio() {
     if (includeEndCard) {
       markers.push({ label: 'End Card', time: tl.endCardStart });
     }
+    if (includeCta && tl.ctaStart !== null) {
+      markers.push({ label: 'CTA', time: tl.ctaStart });
+    }
     return markers;
-  }, [scene.timeline, includeEndCard]);
+  }, [scene.timeline, includeEndCard, includeCta]);
 
   return (
     <div className="min-h-screen bg-[#0B0F17] text-slate-100 flex flex-col">
@@ -1296,6 +1415,57 @@ export default function MapFitStudio() {
                 />
               </label>
 
+              {/* Extra-Duration End Comment CTA & 6-Language Audio Selector */}
+              <div className="pt-2 border-t border-slate-800/60 space-y-2.5">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <div>
+                    <div className="text-xs font-medium text-slate-200">
+                      Comment CTA Screen (Extra Time)
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Adds +{activeCtaLanguage.ctaDurationSec.toFixed(1)}s after {durationSec}s asking viewers to comment 2 countries
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={includeCta}
+                    onChange={(e) => setIncludeCta(e.target.checked)}
+                    className="w-4 h-4 accent-cyan-400 rounded shrink-0 ml-3"
+                  />
+                </label>
+
+                {includeCta && (
+                  <div className="pl-3 border-l-2 border-cyan-500/40 space-y-2 pt-0.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <label htmlFor="cta-language-select" className="text-xs font-medium text-slate-400 whitespace-nowrap">
+                        CTA Language
+                      </label>
+                      <span className="text-[11px] text-emerald-300 font-medium">
+                        {ctaAudioBuffer ? 'Audio Ready' : 'Loading...'}
+                      </span>
+                    </div>
+                    <select
+                      id="cta-language-select"
+                      value={ctaLanguage}
+                      onChange={(e) => setCtaLanguage(e.target.value as CtaLanguageId)}
+                      className="w-full px-3 py-2 bg-[#0B101C] border border-slate-700/80 hover:border-slate-500 rounded-lg text-xs font-medium text-slate-100 focus:outline-none focus:border-cyan-400"
+                    >
+                      {CTA_LANGUAGES.map((lang) => (
+                        <option key={lang.id} value={lang.id}>
+                          {lang.label} ({lang.nativeLabel}) · +{lang.ctaDurationSec.toFixed(1)}s
+                        </option>
+                      ))}
+                    </select>
+                    <p
+                      dir={activeCtaLanguage.rtl ? 'rtl' : 'ltr'}
+                      className="text-[11px] text-slate-400 bg-[#0B101C] border border-slate-800/80 rounded-md px-2.5 py-1.5"
+                    >
+                      {activeCtaLanguage.headline} {activeCtaLanguage.subline}
+                    </p>
+                  </div>
+                )}
+              </div>
+
               <div className="pt-2 border-t border-slate-800/60 space-y-2">
                 <div className="text-xs font-medium text-slate-400">
                   Lower-Third Motion Ticker (Starts at 5s)
@@ -1613,6 +1783,9 @@ export default function MapFitStudio() {
                 <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-3">
                   <span className="text-xs text-slate-400">
                     1080×1920 vertical · 30fps · {durationSec}s
+                    {includeCta
+                      ? ` + ${activeCtaLanguage.ctaDurationSec.toFixed(1)}s CTA (${scene.timeline.totalDuration.toFixed(1)}s total)`
+                      : ''}
                   </span>
                   <button
                     type="button"
