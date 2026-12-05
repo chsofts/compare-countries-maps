@@ -70,9 +70,12 @@ import {
   exportComparisonVideo,
   getExportResolution,
 } from '@/lib/video-exporter';
+import { CustomFrameColors } from '@/lib/flag-color-extractor';
 import CountrySelect from './CountrySelect';
 import AtlasBrowser from './AtlasBrowser';
 import KeyframeTimeline from './KeyframeTimeline';
+import FlagStylePicker from './FlagStylePicker';
+import AreaAnalyticsDashboard from './AreaAnalyticsDashboard';
 
 interface SavedProject {
   id: string;
@@ -102,6 +105,7 @@ interface SavedProject {
   musicFadeOutEnabled?: boolean;
   musicFadeOutSec?: number;
   customKeyframes?: TimelineKeyframeFractions | null;
+  customFrameColors?: CustomFrameColors | null;
   savedAt: string;
 }
 
@@ -137,6 +141,7 @@ export default function MapFitStudio() {
   const [showAreaTicker, setShowAreaTicker] = useState<boolean>(true);
   const [showFactTicker, setShowFactTicker] = useState<boolean>(true);
   const [customKeyframes, setCustomKeyframes] = useState<TimelineKeyframeFractions | null>(null);
+  const [customFrameColors, setCustomFrameColors] = useState<CustomFrameColors | null>(null);
 
   // Audio & Fact Voiceover state
   const [musicMood, setMusicMood] = useState<MusicMood>('synth-pulse');
@@ -232,6 +237,7 @@ export default function MapFitStudio() {
       ctaLanguage,
       showAreaTicker,
       showFactTicker,
+      customFrameColors,
     }),
     [
       customTitle,
@@ -246,6 +252,7 @@ export default function MapFitStudio() {
       ctaLanguage,
       showAreaTicker,
       showFactTicker,
+      customFrameColors,
     ]
   );
 
@@ -293,6 +300,7 @@ export default function MapFitStudio() {
       musicFadeInSec: musicFadeInEnabled ? musicFadeInSec : 0,
       musicFadeOutSec: musicFadeOutEnabled ? musicFadeOutSec : 0,
       customKeyframes,
+      customFrameColors,
     }),
     [
       sourceId,
@@ -320,6 +328,7 @@ export default function MapFitStudio() {
       musicFadeOutEnabled,
       musicFadeOutSec,
       customKeyframes,
+      customFrameColors,
     ]
   );
 
@@ -756,6 +765,7 @@ export default function MapFitStudio() {
       musicFadeOutEnabled,
       musicFadeOutSec,
       customKeyframes,
+      customFrameColors,
       savedAt: new Date().toLocaleDateString(),
     };
     const next = [newEntry, ...savedProjects].slice(0, 24);
@@ -796,6 +806,7 @@ export default function MapFitStudio() {
     setMusicFadeOutEnabled(proj.musicFadeOutEnabled ?? true);
     setMusicFadeOutSec(proj.musicFadeOutSec ?? 1.5);
     setCustomKeyframes(proj.customKeyframes ?? null);
+    setCustomFrameColors(proj.customFrameColors ?? null);
     setCurrentTime(0);
     setActiveTab('studio');
   };
@@ -840,6 +851,7 @@ export default function MapFitStudio() {
     setMusicFadeOutEnabled(outSec > 0);
     if (outSec > 0) setMusicFadeOutSec(outSec);
     setCustomKeyframes(entry.customKeyframes ?? null);
+    setCustomFrameColors(entry.customFrameColors ?? null);
     setCurrentTime(0);
     playOffsetRef.current = 0;
     setRecentHistory((prev) => pushComparisonHistory(prev, entry));
@@ -1368,6 +1380,14 @@ export default function MapFitStudio() {
                 })}
               </div>
             </div>
+
+            {/* Flag Dominant Color Extractor & Custom Style Picker */}
+            <FlagStylePicker
+              sourceRecord={sourceRecord}
+              targetRecord={targetRecord}
+              customFrameColors={customFrameColors}
+              onChangeCustomColors={setCustomFrameColors}
+            />
 
             {/* Visual Effects & Timing */}
             <div className="border-t border-slate-800/80 pt-4 space-y-3">
@@ -2049,6 +2069,14 @@ export default function MapFitStudio() {
                 </div>
               </div>
             </div>
+
+            {/* Recharts Land Area Distribution & Historical Comparison Dashboard */}
+            <AreaAnalyticsDashboard
+              sourceRecord={sourceRecord}
+              targetRecord={targetRecord}
+              scene={scene}
+              recentHistory={recentHistory}
+            />
           </section>
         </main>
       )}

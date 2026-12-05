@@ -6,6 +6,7 @@ import {
   VideoThemeStyle,
 } from './countries-data';
 import { CtaLanguageId, getCtaLanguage } from './cta-config';
+import { CustomFrameColors, getHexLuminance } from './flag-color-extractor';
 import { CANVAS_H, CANVAS_W, ComparisonScene, MapTile } from './geo-slicer';
 
 export interface RenderConfig {
@@ -21,6 +22,7 @@ export interface RenderConfig {
   ctaLanguage?: CtaLanguageId;
   showAreaTicker: boolean;
   showFactTicker: boolean;
+  customFrameColors?: CustomFrameColors | null;
 }
 
 function easeInOutCubic(x: number): number {
@@ -332,8 +334,69 @@ function adaptColorForSurface(hex: string, isLight: boolean): string {
 function drawMapBackground(
   ctx: CanvasRenderingContext2D,
   mapVisual: MapVisualTheme,
-  theme: VideoThemeStyle
+  theme: VideoThemeStyle,
+  customFrameColors?: CustomFrameColors | null
 ) {
+  if (customFrameColors?.enabled) {
+    const isLight =
+      customFrameColors.isLightBg ?? getHexLuminance(customFrameColors.bgColor) > 0.45;
+    ctx.fillStyle = customFrameColors.bgColor;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    // Subtle radial spotlight tinted with target border / accent hue
+    const spot = ctx.createRadialGradient(
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.52,
+      80,
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.52,
+      880
+    );
+    spot.addColorStop(0, isLight ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.05)');
+    spot.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    // Subtle studio grid lines adapted to background luminance
+    ctx.save();
+    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.065)' : 'rgba(255, 255, 255, 0.045)';
+    ctx.lineWidth = 1;
+    const gridStep = 60;
+    ctx.beginPath();
+    for (let gx = 0; gx <= CANVAS_W; gx += gridStep) {
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, CANVAS_H);
+    }
+    for (let gy = 0; gy <= CANVAS_H; gy += gridStep) {
+      ctx.moveTo(0, gy);
+      ctx.lineTo(CANVAS_W, gy);
+    }
+    ctx.stroke();
+
+    // Custom frame corner accent border
+    ctx.strokeStyle = customFrameColors.targetBorderColor;
+    ctx.globalAlpha = isLight ? 0.24 : 0.28;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(28, 28, CANVAS_W - 56, CANVAS_H - 56);
+    ctx.restore();
+
+    if (!isLight) {
+      const vig = ctx.createRadialGradient(
+        CANVAS_W * 0.5,
+        CANVAS_H * 0.52,
+        240,
+        CANVAS_W * 0.5,
+        CANVAS_H * 0.52,
+        1100
+      );
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, 'rgba(0,0,0,0.42)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    }
+    return;
+  }
+
   if (mapVisual.id === 'satellite') {
     const sky = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
     sky.addColorStop(0, '#020814');
@@ -590,18 +653,38 @@ export function renderFrame(
   const { theme, glowIntensity } = config;
   const mapVisual = config.mapVisual ?? MAP_VISUAL_THEMES[0];
   const pourTransition: PourTransitionId = config.pourTransition ?? 'ribbon-stream';
-  const isLight = mapVisual.isLight;
+  const customColors = config.customFrameColors?.enabled ? config.customFrameColors : null;
+  const isLight = customColors
+    ? (customColors.isLightBg ?? getHexLuminance(customColors.bgColor) > 0.45)
+    : mapVisual.isLight;
   const titleColor = isLight ? '#0F172A' : theme.titleColor;
   const subLabelColor = isLight ? '#334155' : theme.subLabelColor;
-  const accentColor = adaptColorForSurface(theme.accentColor, isLight);
-  const targetOutlineColor = adaptColorForSurface(theme.targetGlowColor, isLight);
-  const sourceOutlineColor = isLight ? '#1E293B' : theme.sourceGlowColor;
+  const accentColor = customColors
+    ? customColors.accentColor
+    : adaptColorForSurface(theme.accentColor, isLight);
+  const targetOutlineColor = customColors
+    ? customColors.targetBorderColor
+    : adaptColorForSurface(theme.targetGlowColor, isLight);
+  const sourceOutlineColor = customColors
+    ? customColors.sourceBorderColor
+    : (isLight ? '#1E293B' : theme.sourceGlowColor);
   const leftoverColor = adaptColorForSurface(theme.leftoverGlowColor, isLight);
+  const verdictBorderColor = customColors ? customColors.accentColor : theme.verdictBorderColor;
+  const hudBoxBg = isLight ? 'rgba(248, 250, 252, 0.96)' : 'rgba(6, 10, 21, 0.95)';
+  const targetInteriorFill = customColors
+    ? (isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(4, 8, 18, 0.55)')
+    : mapVisual.targetInteriorColor;
+  const targetDotFill = customColors
+    ? (isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.08)')
+    : mapVisual.targetDotColor;
+  const sourceEmptyFill = customColors
+    ? (isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(4, 8, 18, 0.65)')
+    : mapVisual.sourceEmptyColor;
   const glowScale = isLight ? 0.25 : 1;
   const { timeline } = scene;
 
-  // 1. Selected Map Visual Background
-  drawMapBackground(ctx, mapVisual, theme);
+  // 1. Selected Map Visual Background (or custom flag-extracted canvas style)
+  drawMapBackground(ctx, mapVisual, theme, customColors);
 
   // Check if we are in the extra-duration Comment CTA segment
   if (
@@ -902,9 +985,9 @@ export function renderFrame(
         `ONE LEFT: ${timeline.oneLeftLabel}`,
         CANVAS_W / 2,
         boxY,
-        theme.verdictBorderColor,
-        theme.titleColor,
-        'rgba(6, 10, 21, 0.94)',
+        verdictBorderColor,
+        titleColor,
+        hudBoxBg,
         easeOutBack(pop),
         32
       );
@@ -922,9 +1005,9 @@ export function renderFrame(
         verdictText,
         CANVAS_W / 2,
         boxY,
-        theme.verdictBorderColor,
-        theme.accentColor,
-        'rgba(6, 10, 21, 0.95)',
+        verdictBorderColor,
+        accentColor,
+        hudBoxBg,
         easeOutBack(pop),
         33
       );
@@ -938,9 +1021,9 @@ export function renderFrame(
         punchText,
         CANVAS_W / 2,
         boxY,
-        theme.verdictBorderColor,
-        theme.accentColor,
-        'rgba(6, 10, 21, 0.95)',
+        verdictBorderColor,
+        accentColor,
+        hudBoxBg,
         easeOutBack(pop),
         33
       );
@@ -954,10 +1037,10 @@ export function renderFrame(
   ctx.clip(targetPath);
 
   // Interior fill + fine dot matrix adapted to map visual theme
-  ctx.fillStyle = mapVisual.targetInteriorColor;
+  ctx.fillStyle = targetInteriorFill;
   ctx.fillRect(scene.target.bounds.x - 4, scene.target.bounds.y - 4, scene.target.bounds.w + 8, scene.target.bounds.h + 8);
 
-  ctx.fillStyle = mapVisual.targetDotColor;
+  ctx.fillStyle = targetDotFill;
   const dotStep = 13;
   for (let dy = scene.target.bounds.y; dy < scene.target.bounds.y + scene.target.bounds.h; dy += dotStep) {
     for (let dx = scene.target.bounds.x; dx < scene.target.bounds.x + scene.target.bounds.w; dx += dotStep) {
@@ -1099,7 +1182,7 @@ export function renderFrame(
   ctx.clip(sourcePath);
 
   // Emptied interior base adapted to map visual theme
-  ctx.fillStyle = mapVisual.sourceEmptyColor;
+  ctx.fillStyle = sourceEmptyFill;
   ctx.fillRect(scene.source.bounds.x - 4, scene.source.bounds.y - 4, scene.source.bounds.w + 8, scene.source.bounds.h + 8);
 
   // Draw full flag inside Source
@@ -1122,7 +1205,7 @@ export function renderFrame(
       const drainAlpha = Math.min(1, (t - tile.pourStartSec) / 0.12);
       ctx.save();
       ctx.globalAlpha = drainAlpha;
-      ctx.fillStyle = mapVisual.sourceEmptyColor;
+      ctx.fillStyle = sourceEmptyFill;
       ctx.fillRect(tile.x - 0.5, tile.y - 0.5, tile.w + 1.2, tile.h + 1.2);
       ctx.restore();
     } else if (activeRegionIndex >= 0 && tile.regionIndex === activeRegionIndex) {
@@ -1252,9 +1335,9 @@ export function renderFrame(
     const pulse = 1 + 0.03 * Math.sin((t - timeline.punchlineStart) * 5);
 
     ctx.save();
-    ctx.strokeStyle = theme.verdictBorderColor;
-    ctx.shadowColor = theme.verdictBorderColor;
-    ctx.shadowBlur = 18 * glowIntensity;
+    ctx.strokeStyle = verdictBorderColor;
+    ctx.shadowColor = verdictBorderColor;
+    ctx.shadowBlur = 18 * glowIntensity * glowScale;
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.arc(cx, cy, r * pulse, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * easeInOutCubic(ringProgress));
@@ -1278,6 +1361,7 @@ export function renderFrame(
     const srcColor =
       scene.source.record.flag.bands.find((c) => c.toUpperCase() !== '#FFFFFF') ||
       theme.accentColor;
+    const tgtTickerColor = customColors ? customColors.targetBorderColor : theme.targetGlowColor;
 
     if (config.showAreaTicker) {
       cards.push({
@@ -1293,7 +1377,7 @@ export function renderFrame(
         kicker: `${scene.target.record.name.toUpperCase()} · TOTAL AREA`,
         headline: `${scene.target.record.totalAreaKm2.toLocaleString('en-US')} km²`,
         subtext: `2nd Country · ${scene.target.record.continent}`,
-        accent: theme.targetGlowColor,
+        accent: tgtTickerColor,
         flagBands: scene.target.record.flag.bands,
         kind: 'area',
         numericTarget: scene.target.record.totalAreaKm2,
@@ -1313,7 +1397,7 @@ export function renderFrame(
         kicker: `${scene.target.record.name.toUpperCase()} · FACT`,
         headline: scene.target.record.fact,
         subtext: `2nd Country · ${scene.target.record.continent} · ${scene.target.record.totalAreaKm2.toLocaleString('en-US')} km²`,
-        accent: theme.targetGlowColor,
+        accent: tgtTickerColor,
         flagBands: scene.target.record.flag.bands,
         kind: 'fact',
       });

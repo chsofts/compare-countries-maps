@@ -1,6 +1,7 @@
 import { MusicMood, TtsVoiceName } from './audio-synth';
 import { MapVisualId, PourTransitionId } from './countries-data';
 import { CtaLanguageId } from './cta-config';
+import { CustomFrameColors } from './flag-color-extractor';
 import { TimelineKeyframeFractions } from './geo-slicer';
 import { ExportResolutionId } from './video-exporter';
 
@@ -28,6 +29,7 @@ export interface ComparisonConfigSnapshot {
   musicFadeInSec?: number;
   musicFadeOutSec?: number;
   customKeyframes?: TimelineKeyframeFractions | null;
+  customFrameColors?: CustomFrameColors | null;
 }
 
 export interface HistoryEntry extends ComparisonConfigSnapshot {
@@ -64,6 +66,7 @@ export function buildConfigSignature(cfg: ComparisonConfigSnapshot): string {
     Number((cfg.musicFadeInSec ?? 1.0).toFixed(1)),
     Number((cfg.musicFadeOutSec ?? 1.5).toFixed(1)),
     cfg.customKeyframes ?? null,
+    cfg.customFrameColors ?? null,
   ]);
 }
 
